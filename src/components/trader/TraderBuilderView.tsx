@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncSelect from "react-select/async";
 import {
   Check,
   ChevronDown,
+  Minus,
   Pencil,
+  Plus,
   RefreshCw,
   Trash2,
   Zap,
@@ -17,14 +19,22 @@ import {
   activateTraderBuilder,
   checkTraderBuilder,
   createTraderBuilder,
+  createTraderLeg,
   deleteTraderBuilder,
   listTraderBuilders,
   listTraderTemplates,
   refreshTraderBuilder,
   updateTraderBuilder,
+  updateTraderLeg,
 } from "@/services/trader";
 import type { BuilderTab, MarketViewOption } from "@/types/trader";
-import type { BuilderLeg, StrategyBuilder, StrategyTemplate } from "@/types/builder";
+import type {
+  BuilderLeg,
+  BuilderLegUpdate,
+  LegPresetConfig,
+  StrategyBuilder,
+  StrategyTemplate,
+} from "@/types/builder";
 
 const VIEW_OPTIONS: { id: MarketViewOption; label: string }[] = [
   { id: "BULLISH", label: "Bullish" },
@@ -46,6 +56,59 @@ function calculateAtmStrike(currentPrice: number, strikeStep: number): number {
   return Math.round(currentPrice / strikeStep) * strikeStep;
 }
 
+/** Every listed expiry through the next 4 calendar months, sorted ascending. */
+function expiriesWithinMonths(expiries: string[], months = 4): string[] {
+  const now = new Date();
+  const cutoff = new Date(now.getFullYear(), now.getMonth() + months, 0);
+  const cutoffIso = [
+    cutoff.getFullYear(),
+    String(cutoff.getMonth() + 1).padStart(2, "0"),
+    String(cutoff.getDate()).padStart(2, "0"),
+  ].join("-");
+  const dates = new Set<string>();
+  for (const raw of expiries) {
+    if (!raw || raw.length < 10) continue;
+    const iso = raw.slice(0, 10);
+    if (iso <= cutoffIso) dates.add(iso);
+  }
+  return Array.from(dates).sort();
+}
+
+/** Last expiry date per calendar month, sorted ascending. */
+function monthlyExpiriesFromList(expiries: string[]): string[] {
+  const byMonth = new Map<string, string>();
+  for (const d of expiries) {
+    if (!d || d.length < 7) continue;
+    byMonth.set(d.slice(0, 7), d);
+  }
+  return Array.from(byMonth.values()).sort();
+}
+
+function whenChoiceOptions(
+  config: LegPresetConfig | null | undefined
+): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const leg of config?.legs ?? []) {
+    if (!leg.when) continue;
+    for (const [key, values] of Object.entries(leg.when)) {
+      const merged = new Set([...(map[key] ?? []), ...values]);
+      map[key] = Array.from(merged).sort();
+    }
+  }
+  return map;
+}
+
+function defaultWhenChoices(
+  config: LegPresetConfig | null | undefined
+): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const [key, values] of Object.entries(whenChoiceOptions(config))) {
+    defaults[key] =
+      key === "calendar_mode" && values.includes("PE") ? "PE" : (values[0] ?? "");
+  }
+  return defaults;
+}
+
 function statusTone(status: string): string {
   if (status === "ACTIVE") return "border-success/40 text-success bg-success/10";
   if (status === "CHECKING" || status === "PRECHECK" || status === "SAAS_CHECKING") {
@@ -62,9 +125,119 @@ function formatQuote(value: number | null | undefined): string {
   return Number(value).toFixed(2);
 }
 
-function LegRow({ leg }: { leg: BuilderLeg }) {
+function LegRow({
+  leg,
+  onPatch,
+}: {
+  leg: BuilderLeg;
+  onPatch: (legId: number, patch: BuilderLegUpdate) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [strikeOffset, setStrikeOffset] = useState(0);
+  const step = Number(leg.strike_step);
+  const canStep = Number.isFinite(step) && step > 0;
+  const stepRef = useRef(step);
+  const offsetRef = useRef(0);
+  const baseRef = useRef({
+    strike: Number(leg.strike),
+    distance: Number(leg.strike_distance),
+  });
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inflight = useRef(false);
+  stepRef.current = step;
+
+  const [, setStrikeSync] = useState(0);
+  useEffect(() => {
+    if (offsetRef.current !== 0) return;
+    const strike = Number(leg.strike);
+    const distance = Number(leg.strike_distance);
+    if (
+      baseRef.current.strike === strike &&
+      baseRef.current.distance === distance
+    ) {
+      return;
+    }
+    baseRef.current = { strike, distance };
+    setStrikeSync((n) => n + 1);
+  }, [leg.strike, leg.strike_distance]);
+
+  useEffect(() => {
+    return () => {
+      if (flushTimer.current) clearTimeout(flushTimer.current);
+    };
+  }, []);
+
+  const run = async (patch: BuilderLegUpdate) => {
+    if (saving || leg.id == null) return;
+    setSaving(true);
+    try {
+      await onPatch(leg.id, patch);
+    } catch {
+      // handleLegPatch already reported the error.
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const flushStrike = () => {
+    if (leg.id == null) return;
+    if (inflight.current) {
+      if (flushTimer.current) clearTimeout(flushTimer.current);
+      flushTimer.current = setTimeout(flushStrike, 250);
+      return;
+    }
+    const sent = offsetRef.current;
+    const stepNow = stepRef.current;
+    if (!sent || !Number.isFinite(stepNow) || stepNow <= 0) return;
+    const base = baseRef.current;
+    inflight.current = true;
+    void onPatch(leg.id, {
+      strike_type: "FIXED",
+      strike: base.strike + sent * stepNow,
+      strike_distance: base.distance + sent,
+    })
+      .then(() => {
+        if (offsetRef.current === sent) {
+          baseRef.current = {
+            strike: base.strike + sent * stepNow,
+            distance: base.distance + sent,
+          };
+          offsetRef.current = 0;
+          setStrikeOffset(0);
+          return;
+        }
+        baseRef.current = {
+          strike: base.strike + sent * stepNow,
+          distance: base.distance + sent,
+        };
+        offsetRef.current -= sent;
+        setStrikeOffset(offsetRef.current);
+        if (flushTimer.current) clearTimeout(flushTimer.current);
+        flushTimer.current = setTimeout(flushStrike, 250);
+      })
+      .catch(() => {
+        // handleLegPatch already reported the error; keep the stepped strike on screen.
+      })
+      .finally(() => {
+        inflight.current = false;
+      });
+  };
+
+  const stepStrike = (direction: 1 | -1) => {
+    if (!canStep || leg.id == null) return;
+    const next = offsetRef.current + direction;
+    offsetRef.current = next;
+    setStrikeOffset(next);
+    if (flushTimer.current) clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(flushStrike, 450);
+  };
+
+  const shownStrike = baseRef.current.strike + strikeOffset * (canStep ? step : 0);
+  const shownDistance = baseRef.current.distance + strikeOffset;
+  const strikePending = strikeOffset !== 0;
+
   return (
-    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-base-300/80 bg-base-200/40 px-3 py-2.5 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-base-300/80 bg-base-200/40 px-3 py-2.5 sm:grid-cols-3 lg:grid-cols-7">
       <div>
         <p className="text-[10px] uppercase tracking-wide text-base-content/45">Leg</p>
         <p className="text-sm font-medium tabular-nums">{leg.leg_index}</p>
@@ -75,32 +248,65 @@ function LegRow({ leg }: { leg: BuilderLeg }) {
       </div>
       <div>
         <p className="text-[10px] uppercase tracking-wide text-base-content/45">Side</p>
-        <p className="text-sm">
-          <span
+        <div className="mt-0.5 flex flex-wrap gap-1">
+          <button
+            type="button"
             className={`rounded px-1.5 py-0.5 text-xs font-medium ${
               leg.action === "BUY"
                 ? "bg-primary/15 text-primary"
                 : "bg-warning/15 text-warning"
             }`}
+            title="Toggle buy / sell"
+            disabled={saving}
+            onClick={() =>
+              void run({ action: leg.action === "BUY" ? "SELL" : "BUY" })
+            }
           >
             {leg.action}
-          </span>{" "}
-          <span
+          </button>
+          <button
+            type="button"
             className={`rounded px-1.5 py-0.5 text-xs font-medium ${
               leg.option_type === "CE"
                 ? "bg-success/15 text-success"
                 : "bg-error/15 text-error"
             }`}
+            title="Toggle CE / PE"
+            disabled={saving}
+            onClick={() =>
+              void run({ option_type: leg.option_type === "CE" ? "PE" : "CE" })
+            }
           >
             {leg.option_type}
-          </span>
-        </p>
+          </button>
+        </div>
       </div>
       <div>
         <p className="text-[10px] uppercase tracking-wide text-base-content/45">Strike</p>
-        <p className="text-sm font-medium tabular-nums">{leg.strike}</p>
+        <div className="mt-0.5 flex items-center gap-1">
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs btn-square"
+            title={`Down one strike step (${step || "—"})`}
+            disabled={!canStep}
+            onClick={() => stepStrike(-1)}
+          >
+            <Minus className="h-3 w-3" />
+          </button>
+          <p className="text-sm font-medium tabular-nums">{shownStrike}</p>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs btn-square"
+            title={`Up one strike step (${step || "—"})`}
+            disabled={!canStep}
+            onClick={() => stepStrike(1)}
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
         <p className="text-[10px] text-base-content/45">
-          {leg.strike_type} · {leg.strike_distance > 0 ? `+${leg.strike_distance}` : leg.strike_distance}
+          {strikePending ? "FIXED" : leg.strike_type} ·{" "}
+          {shownDistance > 0 ? `+${shownDistance}` : shownDistance}
         </p>
       </div>
       <div>
@@ -108,9 +314,21 @@ function LegRow({ leg }: { leg: BuilderLeg }) {
         <p className="text-sm tabular-nums">{formatDateOnly(leg.expiry)}</p>
       </div>
       <div>
+        <p className="text-[10px] uppercase tracking-wide text-base-content/45">Price</p>
+        <p
+          className={`text-sm font-medium tabular-nums ${
+            strikePending ? "text-base-content/40" : ""
+          }`}
+        >
+          {strikePending ? "…" : formatQuote(leg.price)}
+        </p>
+      </div>
+      <div>
         <p className="text-[10px] uppercase tracking-wide text-base-content/45">Bid / Ask</p>
-        <p className="text-sm tabular-nums">
-          {formatQuote(leg.bid)} / {formatQuote(leg.ask)}
+        <p
+          className={`text-sm tabular-nums ${strikePending ? "text-base-content/40" : ""}`}
+        >
+          {strikePending ? "…" : `${formatQuote(leg.bid)} / ${formatQuote(leg.ask)}`}
         </p>
       </div>
     </div>
@@ -122,15 +340,20 @@ function BuilderCard({
   onRefresh,
   onEdit,
   onDelete,
+  onPatchLeg,
+  onAddLeg,
 }: {
   builder: StrategyBuilder;
   onRefresh: (id: number) => Promise<void>;
   onEdit: (builder: StrategyBuilder) => void;
   onDelete: (id: number) => Promise<void>;
+  onPatchLeg: (builderId: number, legId: number, patch: BuilderLegUpdate) => Promise<void>;
+  onAddLeg: (builder: StrategyBuilder) => Promise<void>;
 }) {
   const [legsOpen, setLegsOpen] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [addingLeg, setAddingLeg] = useState(false);
   const legs = useMemo(
     () => [...(builder.builder_legs ?? [])].sort((a, b) => a.leg_index - b.leg_index),
     [builder.builder_legs]
@@ -203,21 +426,43 @@ function BuilderCard({
       </div>
 
       <div className="px-4 py-3">
-        <button
-          type="button"
-          className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/50"
-          onClick={() => setLegsOpen((v) => !v)}
-        >
-          <ChevronDown
-            className={`h-3.5 w-3.5 transition-transform ${legsOpen ? "rotate-180" : ""}`}
-          />
-          Legs ({legs.length})
-        </button>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/50"
+            onClick={() => setLegsOpen((v) => !v)}
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${legsOpen ? "rotate-180" : ""}`}
+            />
+            Legs ({legs.length})
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs gap-1"
+            disabled={addingLeg}
+            onClick={() => {
+              setAddingLeg(true);
+              void onAddLeg(builder).finally(() => setAddingLeg(false));
+            }}
+          >
+            {addingLeg ? (
+              <span className="loading loading-spinner loading-xs" />
+            ) : (
+              <Plus className="h-3 w-3" />
+            )}
+            Add leg
+          </button>
+        </div>
         {legsOpen ? (
           legs.length ? (
             <div className="space-y-1.5">
               {legs.map((leg, i) => (
-                <LegRow key={leg.id ?? `leg-${builder.id}-${i}`} leg={leg} />
+                <LegRow
+                  key={leg.id ?? `leg-${builder.id}-${i}`}
+                  leg={leg}
+                  onPatch={(legId, patch) => onPatchLeg(builder.id, legId, patch)}
+                />
               ))}
             </div>
           ) : (
@@ -243,10 +488,15 @@ export default function TraderBuilderView() {
   const [strikeStep, setStrikeStep] = useState(50);
   const [atmStrike, setAtmStrike] = useState<number | null>(null);
   const [lots, setLots] = useState(1);
+  const [expiryOptions, setExpiryOptions] = useState<string[]>([]);
+  const [expiry, setExpiry] = useState("");
+  const [nearExpiry, setNearExpiry] = useState("");
+  const [farExpiry, setFarExpiry] = useState("");
+  const [whenChoices, setWhenChoices] = useState<Record<string, string>>({});
   const [marginRequired, setMarginRequired] = useState(100000);
   const [entryWs, setEntryWs] = useState(-10);
   const [exitWs, setExitWs] = useState(10);
-  const [busy, setBusy] = useState<"check" | "activate" | null>(null);
+  const [busy, setBusy] = useState<"check" | "activate" | "add" | null>(null);
   const [createdBuilder, setCreatedBuilder] = useState<StrategyBuilder | null>(null);
   const [editing, setEditing] = useState<StrategyBuilder | null>(null);
   const [editBusy, setEditBusy] = useState(false);
@@ -257,10 +507,17 @@ export default function TraderBuilderView() {
     margin_required: 0,
     status: "PRECHECK",
   });
+  const selectionReq = useRef(0);
+  const pendingCreate = useRef<Promise<StrategyBuilder> | null>(null);
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === selectedTemplateId) ?? null,
     [templates, selectedTemplateId]
+  );
+  const presetInputs = selectedTemplate?.leg_preset_config?.inputs ?? [];
+  const whenOptions = useMemo(
+    () => whenChoiceOptions(selectedTemplate?.leg_preset_config),
+    [selectedTemplate]
   );
 
   const loadList = useCallback(async () => {
@@ -308,6 +565,55 @@ export default function TraderBuilderView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [marketView]);
 
+  useEffect(() => {
+    setWhenChoices(defaultWhenChoices(selectedTemplate?.leg_preset_config));
+  }, [selectedTemplate]);
+
+  useEffect(() => {
+    const inputs = selectedTemplate?.leg_preset_config?.inputs ?? [];
+    const needsExpiry = inputs.includes("expiry");
+    const needsNear = inputs.includes("near_expiry");
+    const needsFar = inputs.includes("far_expiry");
+    if (!underlying || (!needsExpiry && !needsNear && !needsFar)) {
+      setExpiryOptions([]);
+      setExpiry("");
+      setNearExpiry("");
+      setFarExpiry("");
+      return;
+    }
+
+    const symbol = underlying.value.split(" ")[0] || underlying.value;
+    let cancelled = false;
+    async function loadExpiries() {
+      try {
+        const exRes = await authFetch(
+          "optionchain/expiries/",
+          {},
+          { underlying_symbol: symbol, exchange: "NFO" }
+        );
+        const exData = exRes.ok ? await exRes.json() : {};
+        const list: string[] = Array.isArray(exData.expiries) ? exData.expiries : [];
+        const listed = expiriesWithinMonths(list);
+        const monthlies = monthlyExpiriesFromList(listed);
+        if (cancelled) return;
+        setExpiryOptions(listed);
+        setExpiry(needsExpiry ? (listed[0] ?? "") : "");
+        setNearExpiry(needsNear ? (listed[0] ?? "") : "");
+        setFarExpiry(needsFar ? (monthlies[1] ?? listed[1] ?? "") : "");
+      } catch {
+        if (cancelled) return;
+        setExpiryOptions([]);
+        setExpiry("");
+        setNearExpiry("");
+        setFarExpiry("");
+      }
+    }
+    void loadExpiries();
+    return () => {
+      cancelled = true;
+    };
+  }, [underlying, selectedTemplate]);
+
   const loadUnderlyingOptions = async (inputValue: string) => {
     if (!inputValue) return [];
     try {
@@ -336,6 +642,7 @@ export default function TraderBuilderView() {
   };
 
   const handleUnderlyingChange = async (option: UnderlyingOption | null) => {
+    const req = ++selectionReq.current;
     setUnderlying(option);
     setCreatedBuilder(null);
     setAtmStrike(null);
@@ -348,30 +655,154 @@ export default function TraderBuilderView() {
       if (stepRes.ok) {
         const data = await stepRes.json();
         const next = Number(data.strike_step);
-        if (Number.isFinite(next) && next > 0) {
-          step = next;
-          setStrikeStep(next);
-        }
+        if (Number.isFinite(next) && next > 0) step = next;
       }
     } catch {
       // keep step
     }
+    if (req !== selectionReq.current) return;
+    setStrikeStep(step);
 
+    let atm: number | null = null;
     try {
-      const quoteRes = await authFetch(
-        "market/quotes/",
-        {},
-        { instruments: option.token }
-      );
-      if (!quoteRes.ok) return;
-      const payload = await quoteRes.json();
-      const quote = payload?.data?.[option.token];
-      const spot = Number(quote?.last_price ?? quote?.ltp);
-      if (Number.isFinite(spot) && spot > 0) {
-        setAtmStrike(calculateAtmStrike(spot, step));
+      const quoteRes = await authFetch("market/quotes/", {}, { instruments: option.token });
+      if (quoteRes.ok) {
+        const payload = await quoteRes.json();
+        const quote = payload?.data?.[option.token];
+        const spot = Number(quote?.last_price ?? quote?.ltp);
+        if (Number.isFinite(spot) && spot > 0) atm = calculateAtmStrike(spot, step);
       }
     } catch {
-      // ignore
+      // ATM stays unset
+    }
+    if (req !== selectionReq.current) return;
+    if (atm != null) setAtmStrike(atm);
+
+    const inputs = selectedTemplate?.leg_preset_config?.inputs ?? [];
+    const needsExpiry = inputs.includes("expiry") || !selectedTemplate?.leg_preset_config;
+    const needsNear = inputs.includes("near_expiry");
+    const needsFar = inputs.includes("far_expiry");
+    let listed: string[] = [];
+    let monthlies: string[] = [];
+    if (needsExpiry || needsNear || needsFar) {
+      try {
+        const exRes = await authFetch(
+          "optionchain/expiries/",
+          {},
+          { underlying_symbol: symbol, exchange: "NFO" }
+        );
+        const exData = exRes.ok ? await exRes.json() : {};
+        const list: string[] = Array.isArray(exData.expiries) ? exData.expiries : [];
+        listed = expiriesWithinMonths(list);
+        monthlies = monthlyExpiriesFromList(listed);
+      } catch {
+        listed = [];
+      }
+    }
+    if (req !== selectionReq.current) return;
+    const nextExpiry = needsExpiry ? (listed[0] ?? "") : "";
+    const nextNear = needsNear ? (listed[0] ?? "") : "";
+    const nextFar = needsFar ? (monthlies[1] ?? listed[1] ?? "") : "";
+    setExpiryOptions(listed);
+    setExpiry(nextExpiry);
+    setNearExpiry(nextNear);
+    setFarExpiry(nextFar);
+
+    if (!selectedTemplateId || atm == null || atm <= 0) {
+      if (selectedTemplateId && (atm == null || atm <= 0)) {
+        alert.error("ATM strike unavailable — reselect underlying");
+      }
+      return;
+    }
+
+    const templateName = selectedTemplate?.name?.trim() || "Custom";
+    const payload: Record<string, unknown> = {
+      name: `${templateName} - ${symbol}`,
+      exchange: "NFO",
+      status: "PRECHECK",
+      entry_ws: entryWs,
+      exit_ws: exitWs,
+      exit_pnl: 100,
+      entry_condition: "LESS",
+      margin_required: marginRequired,
+      strategy_template_id: selectedTemplateId,
+      supergroup_ids: [],
+    };
+    if (selectedTemplate?.leg_preset_config) {
+      if (needsExpiry && !nextExpiry) {
+        alert.error("No expiry listed for this underlying");
+        return;
+      }
+      if (needsNear && !nextNear) {
+        alert.error("No near expiry listed for this underlying");
+        return;
+      }
+      if (needsFar && !nextFar) {
+        alert.error("No far expiry listed for this underlying");
+        return;
+      }
+      const preset: Record<string, unknown> = {
+        symbol,
+        token: option.token,
+        strike_step: step,
+        lot_size: option.lot_size || 1,
+        lots,
+        atm_strike: atm,
+        strike_distance: 0,
+      };
+      if (inputs.includes("expiry")) preset.expiry = nextExpiry;
+      if (inputs.includes("near_expiry")) preset.near_expiry = nextNear;
+      if (inputs.includes("far_expiry")) preset.far_expiry = nextFar;
+      for (const [key, value] of Object.entries(whenChoices)) {
+        if (!value) {
+          alert.error(`Select ${key.replaceAll("_", " ")}`);
+          return;
+        }
+        preset[key] = value;
+      }
+      payload.leg_preset = preset;
+    }
+
+    const job = (async () => {
+      const created = await createTraderBuilder(payload as never);
+      if (!selectedTemplate?.leg_preset_config) {
+        if (!nextExpiry) throw new Error("No expiry listed for this underlying");
+        const lotSize = option.lot_size || 1;
+        await createTraderLeg({
+          strategy_builder_id: created.id,
+          leg_index: 1,
+          strike_type: "FIXED",
+          strike_step: step,
+          strike_distance: 0,
+          strike: atm,
+          token: option.token,
+          symbol,
+          expiry: nextExpiry,
+          option_type: "CE",
+          action: "BUY",
+          price: 0,
+          quantity: lotSize * Math.max(1, lots),
+          lot_size: lotSize,
+          exchange: "NFO",
+        });
+      }
+      try {
+        return await refreshTraderBuilder(created.id);
+      } catch {
+        return created;
+      }
+    })();
+    pendingCreate.current = job;
+    try {
+      const ready = await job;
+      if (req !== selectionReq.current) return;
+      setCreatedBuilder(ready);
+    } catch (e) {
+      if (req === selectionReq.current) {
+        alert.error(e instanceof Error ? e.message : "Failed to create legs");
+      }
+    } finally {
+      if (pendingCreate.current === job) pendingCreate.current = null;
     }
   };
 
@@ -395,7 +826,7 @@ export default function TraderBuilderView() {
       if (atmStrike == null || atmStrike <= 0) {
         throw new Error("ATM strike unavailable — reselect underlying");
       }
-      payload.leg_preset = {
+      const preset: Record<string, unknown> = {
         symbol,
         token: underlying.token,
         strike_step: strikeStep,
@@ -404,12 +835,30 @@ export default function TraderBuilderView() {
         atm_strike: atmStrike,
         strike_distance: 0,
       };
+      if (presetInputs.includes("expiry")) {
+        if (!expiry) throw new Error("Select an expiry");
+        preset.expiry = expiry;
+      }
+      if (presetInputs.includes("near_expiry")) {
+        if (!nearExpiry) throw new Error("Select a near expiry");
+        preset.near_expiry = nearExpiry;
+      }
+      if (presetInputs.includes("far_expiry")) {
+        if (!farExpiry) throw new Error("Select a far expiry");
+        preset.far_expiry = farExpiry;
+      }
+      for (const [key, value] of Object.entries(whenChoices)) {
+        if (!value) throw new Error(`Select ${key.replaceAll("_", " ")}`);
+        preset[key] = value;
+      }
+      payload.leg_preset = preset;
     }
     return payload;
   };
 
   const ensureBuilder = async (): Promise<StrategyBuilder> => {
     if (createdBuilder) return createdBuilder;
+    if (pendingCreate.current) return pendingCreate.current;
     if (marketView !== "CUSTOM" && !selectedTemplateId) {
       throw new Error("Select a template first");
     }
@@ -419,13 +868,95 @@ export default function TraderBuilderView() {
     return created;
   };
 
+  const appendAtmLeg = async (builder: StrategyBuilder, useForm: boolean) => {
+    const existing = [...(builder.builder_legs ?? [])].sort(
+      (a, b) => a.leg_index - b.leg_index
+    );
+    const sample = existing[0];
+    if (!useForm && !sample) {
+      throw new Error("Add the first leg from Create");
+    }
+    const step = Number(sample?.strike_step) || strikeStep;
+    const legSymbol = useForm
+      ? underlying?.value?.split(" ")[0] || underlying?.value || sample?.symbol || ""
+      : sample?.symbol || "";
+    const token = useForm ? underlying?.token || sample?.token || "" : sample?.token || "";
+    let chosenExpiry = (
+      (useForm ? expiry || nearExpiry : "") ||
+      sample?.expiry ||
+      (useForm ? expiryOptions[0] : "") ||
+      ""
+    ).slice(0, 10);
+    if (!chosenExpiry && legSymbol) {
+      const exRes = await authFetch(
+        "optionchain/expiries/",
+        {},
+        { underlying_symbol: legSymbol, exchange: "NFO" }
+      );
+      const exData = exRes.ok ? await exRes.json() : {};
+      const list: string[] = Array.isArray(exData.expiries) ? exData.expiries : [];
+      chosenExpiry = (expiriesWithinMonths(list)[0] || "").slice(0, 10);
+    }
+    if (!legSymbol || !token) throw new Error("Select an underlying first");
+    if (!chosenExpiry) throw new Error("Select an expiry");
+    const atm =
+      useForm && atmStrike != null && atmStrike > 0
+        ? atmStrike
+        : sample
+          ? Number(sample.strike) - Number(sample.strike_distance) * step
+          : 0;
+    if (!Number.isFinite(atm) || atm <= 0) {
+      throw new Error("ATM strike unavailable — reselect underlying");
+    }
+    const lotSize = (useForm ? underlying?.lot_size : 0) || sample?.lot_size || 1;
+    const created = await createTraderLeg({
+      strategy_builder_id: builder.id,
+      leg_index: existing.length + 1,
+      strike_type: "FIXED",
+      strike_step: step,
+      strike_distance: 0,
+      strike: atm,
+      token,
+      symbol: legSymbol,
+      expiry: chosenExpiry,
+      option_type: "CE",
+      action: "BUY",
+      price: 0,
+      quantity: useForm ? lotSize * Math.max(1, lots) : sample?.quantity || lotSize,
+      lot_size: lotSize,
+      exchange: sample?.exchange || "NFO",
+    });
+    try {
+      applyBuilder(await refreshTraderBuilder(builder.id));
+    } catch (e) {
+      applyBuilder({
+        ...builder,
+        builder_legs: [...existing, created],
+      });
+      throw new Error(e instanceof Error ? e.message : "Leg added, quote refresh failed");
+    }
+  };
+
+  const handleAddLeg = async (builder?: StrategyBuilder) => {
+    if (!builder) setBusy("add");
+    try {
+      const target = builder ?? (await ensureBuilder());
+      await appendAtmLeg(target, !builder);
+      alert.success("Leg added");
+    } catch (e) {
+      alert.error(e instanceof Error ? e.message : "Add leg failed");
+    } finally {
+      if (!builder) setBusy(null);
+    }
+  };
+
   const handleCheckFirst = async () => {
     setBusy("check");
     try {
       const builder = await ensureBuilder();
       const updated = await checkTraderBuilder(builder.id);
       setCreatedBuilder(updated);
-      alert.success("Checking — spread updated");
+      alert.success("Builder is checking");
     } catch (e) {
       alert.error(e instanceof Error ? e.message : "Check failed");
     } finally {
@@ -439,7 +970,7 @@ export default function TraderBuilderView() {
       const builder = await ensureBuilder();
       const updated = await activateTraderBuilder(builder.id);
       setCreatedBuilder(updated);
-      alert.success("Builder activated");
+      alert.success("Strategy created");
       setTab("active");
     } catch (e) {
       alert.error(e instanceof Error ? e.message : "Activate failed");
@@ -492,9 +1023,50 @@ export default function TraderBuilderView() {
     }
   };
 
+  const applyBuilder = (updated: StrategyBuilder) => {
+    setBuilders((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+    setCreatedBuilder((prev) => (prev?.id === updated.id ? updated : prev));
+  };
+
   const handleRefresh = async (id: number) => {
     const updated = await refreshTraderBuilder(id);
-    setBuilders((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+    applyBuilder(updated);
+  };
+
+  const handleLegPatch = async (
+    builderId: number,
+    legId: number,
+    patch: BuilderLegUpdate
+  ) => {
+    try {
+      const updatedLeg = await updateTraderLeg(legId, patch);
+      const merge = (builder: StrategyBuilder): StrategyBuilder => ({
+        ...builder,
+        builder_legs: (builder.builder_legs ?? []).map((row) =>
+          row.id === updatedLeg.id
+            ? {
+                ...row,
+                ...updatedLeg,
+                bid: updatedLeg.bid ?? row.bid,
+                ask: updatedLeg.ask ?? row.ask,
+                spread: updatedLeg.spread ?? row.spread,
+              }
+            : row
+        ),
+      });
+      setBuilders((prev) => prev.map((b) => (b.id === builderId ? merge(b) : b)));
+      setCreatedBuilder((prev) => (prev?.id === builderId ? merge(prev) : prev));
+      try {
+        applyBuilder(await refreshTraderBuilder(builderId));
+      } catch (e) {
+        alert.error(
+          e instanceof Error ? e.message : "Leg saved, quote refresh failed"
+        );
+      }
+    } catch (e) {
+      alert.error(e instanceof Error ? e.message : "Leg update failed");
+      throw e;
+    }
   };
 
   const previewLegs = useMemo(() => {
@@ -504,7 +1076,7 @@ export default function TraderBuilderView() {
   }, [createdBuilder]);
 
   return (
-    <div className="mx-auto flex h-full max-w-7xl flex-col gap-5 p-4 lg:p-6">
+    <div className="flex h-full w-full flex-col gap-5 p-4 lg:p-6">
       <header className="relative z-10 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Builder</h1>
@@ -623,6 +1195,115 @@ export default function TraderBuilderView() {
               ) : null}
             </div>
 
+            {presetInputs.includes("expiry") ? (
+              <div className="flex w-full flex-col gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-base-content/45">
+                  Expiry
+                </span>
+                <select
+                  className="select select-bordered select-sm w-full"
+                  value={expiry}
+                  disabled={!expiryOptions.length}
+                  onChange={(e) => {
+                    setExpiry(e.target.value);
+                    setCreatedBuilder(null);
+                  }}
+                >
+                  <option value="">
+                    {expiryOptions.length ? "Select expiry…" : "Select underlying first"}
+                  </option>
+                  {expiryOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {formatDateOnly(d)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            {presetInputs.includes("near_expiry") || presetInputs.includes("far_expiry") ? (
+              <div className="grid grid-cols-2 gap-3">
+                {presetInputs.includes("near_expiry") ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-base-content/45">
+                      Near expiry
+                    </span>
+                    <select
+                      className="select select-bordered select-sm w-full"
+                      value={nearExpiry}
+                      disabled={!expiryOptions.length}
+                      onChange={(e) => {
+                        setNearExpiry(e.target.value);
+                        setCreatedBuilder(null);
+                      }}
+                    >
+                      <option value="">
+                        {expiryOptions.length ? "Select…" : "Select underlying first"}
+                      </option>
+                      {expiryOptions.map((d) => (
+                        <option key={`near-${d}`} value={d}>
+                          {formatDateOnly(d)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+                {presetInputs.includes("far_expiry") ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-base-content/45">
+                      Far expiry
+                    </span>
+                    <select
+                      className="select select-bordered select-sm w-full"
+                      value={farExpiry}
+                      disabled={!expiryOptions.length}
+                      onChange={(e) => {
+                        setFarExpiry(e.target.value);
+                        setCreatedBuilder(null);
+                      }}
+                    >
+                      <option value="">
+                        {expiryOptions.length ? "Select…" : "Select underlying first"}
+                      </option>
+                      {expiryOptions.map((d) => (
+                        <option key={`far-${d}`} value={d}>
+                          {formatDateOnly(d)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {Object.entries(whenOptions).map(([key, values]) => (
+              <div key={key} className="flex w-full flex-col gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-base-content/45">
+                  {key === "calendar_mode" ? "Calendar legs" : key.replaceAll("_", " ")}
+                </span>
+                <select
+                  className="select select-bordered select-sm w-full"
+                  value={whenChoices[key] ?? ""}
+                  onChange={(e) => {
+                    setWhenChoices((prev) => ({ ...prev, [key]: e.target.value }));
+                    setCreatedBuilder(null);
+                  }}
+                >
+                  {values.map((value) => (
+                    <option key={value} value={value}>
+                      {key === "calendar_mode"
+                        ? value === "CE"
+                          ? "Call (CE)"
+                          : value === "PE"
+                            ? "Put (PE)"
+                            : "Both CE and PE"
+                        : value}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+
             <div className="grid grid-cols-2 gap-3">
               {(
                 [
@@ -650,32 +1331,6 @@ export default function TraderBuilderView() {
             </div>
 
             <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                className="btn btn-outline btn-sm gap-1.5"
-                disabled={busy != null}
-                onClick={() => void handleCheckFirst()}
-              >
-                {busy === "check" ? (
-                  <span className="loading loading-spinner loading-xs" />
-                ) : (
-                  <Zap className="h-3.5 w-3.5" />
-                )}
-                Check first
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm gap-1.5"
-                disabled={busy != null}
-                onClick={() => void handleActivate()}
-              >
-                {busy === "activate" ? (
-                  <span className="loading loading-spinner loading-xs" />
-                ) : (
-                  <Check className="h-3.5 w-3.5" />
-                )}
-                Activate
-              </button>
               {createdBuilder ? (
                 <>
                   <button
@@ -718,21 +1373,73 @@ export default function TraderBuilderView() {
             ) : null}
           </section>
 
-          <section className="min-h-0 overflow-y-auto rounded-2xl border border-base-300/80 bg-base-100/90 p-4 shadow-sm">
-            <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">
-              Legs ({previewLegs.length})
-            </h2>
-            {previewLegs.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-base-300 py-12 text-center text-sm text-base-content/45">
-                Legs appear after Check first / Activate
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {previewLegs.map((leg, i) => (
-                  <LegRow key={leg.id ?? `preview-${i}`} leg={leg} />
-                ))}
-              </div>
-            )}
+          <section className="flex min-h-0 flex-col rounded-2xl border border-base-300/80 bg-base-100/90 p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-base-content/45">
+                Legs ({previewLegs.length})
+              </h2>
+              <button
+                type="button"
+                className="btn btn-outline btn-xs gap-1"
+                disabled={busy != null}
+                onClick={() => void handleAddLeg()}
+              >
+                {busy === "add" ? (
+                  <span className="loading loading-spinner loading-xs" />
+                ) : (
+                  <Plus className="h-3 w-3" />
+                )}
+                Add leg
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {previewLegs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-base-300 py-12 text-center text-sm text-base-content/45">
+                  Select an underlying to create the legs.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {previewLegs.map((leg, i) => (
+                    <LegRow
+                      key={leg.id ?? `preview-${i}`}
+                      leg={leg}
+                      onPatch={(legId, patch) => {
+                        if (!createdBuilder) return Promise.resolve();
+                        return handleLegPatch(createdBuilder.id, legId, patch);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="mt-3 flex justify-end gap-2 border-t border-base-300/70 pt-3">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm gap-1.5"
+                disabled={busy != null}
+                onClick={() => void handleCheckFirst()}
+              >
+                {busy === "check" ? (
+                  <span className="loading loading-spinner loading-xs" />
+                ) : (
+                  <Zap className="h-3.5 w-3.5" />
+                )}
+                Check
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm gap-1.5"
+                disabled={busy != null}
+                onClick={() => void handleActivate()}
+              >
+                {busy === "activate" ? (
+                  <span className="loading loading-spinner loading-xs" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                Activate
+              </button>
+            </div>
           </section>
         </div>
       ) : loading ? (
@@ -752,6 +1459,8 @@ export default function TraderBuilderView() {
               onRefresh={handleRefresh}
               onEdit={openEdit}
               onDelete={handleDelete}
+              onPatchLeg={handleLegPatch}
+              onAddLeg={(builder) => handleAddLeg(builder)}
             />
           ))}
         </div>
