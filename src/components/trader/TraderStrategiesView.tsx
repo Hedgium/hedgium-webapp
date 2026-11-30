@@ -172,7 +172,7 @@ export default function TraderStrategiesView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mx-auto w-full max-w-7xl flex-1 overflow-y-auto p-4 lg:p-6">
+      <div className="w-full flex-1 overflow-y-auto p-4 lg:p-6">
         <div className="mb-5 flex items-end justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Strategies</h1>
@@ -240,7 +240,7 @@ export default function TraderStrategiesView() {
       </div>
 
       <div className="shrink-0 border-t border-base-300 bg-base-100 px-4 py-3">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3">
+        <div className="flex w-full flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm">
             <span className="text-base-content/60">Profile</span>
             <select
