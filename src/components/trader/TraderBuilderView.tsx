@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncSelect from "react-select/async";
+import type { StylesConfig } from "react-select";
 import {
   Check,
   ChevronDown,
@@ -22,12 +23,13 @@ import {
   createTraderLeg,
   deleteTraderBuilder,
   listTraderBuilders,
+  listTraderSuperGroups,
   listTraderTemplates,
   refreshTraderBuilder,
   updateTraderBuilder,
   updateTraderLeg,
 } from "@/services/trader";
-import type { BuilderTab, MarketViewOption } from "@/types/trader";
+import type { BuilderTab, MarketViewOption, TraderSuperGroup } from "@/types/trader";
 import type {
   BuilderLeg,
   BuilderLegUpdate,
@@ -49,6 +51,74 @@ type UnderlyingOption = {
   value: string;
   token: string;
   lot_size: number;
+};
+
+const underlyingSelectStyles: StylesConfig<UnderlyingOption, false> = {
+  control: (base, state) => ({
+    ...base,
+    minHeight: 36,
+    backgroundColor: "var(--color-base-100)",
+    borderColor: state.isFocused ? "var(--color-primary)" : "var(--color-base-300)",
+    boxShadow: state.isFocused ? "0 0 0 1px var(--color-primary)" : "none",
+    "&:hover": { borderColor: "var(--color-base-content)" },
+  }),
+  menu: (base) => ({
+    ...base,
+    backgroundColor: "var(--color-base-100)",
+    border: "1px solid var(--color-base-300)",
+    boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
+  }),
+  menuPortal: (base) => ({ ...base, zIndex: 60 }),
+  menuList: (base) => ({
+    ...base,
+    backgroundColor: "var(--color-base-100)",
+  }),
+  option: (base, state) => ({
+    ...base,
+    backgroundColor: state.isSelected
+      ? "var(--color-primary)"
+      : state.isFocused
+        ? "var(--color-base-200)"
+        : "transparent",
+    color: state.isSelected ? "var(--color-primary-content)" : "var(--color-base-content)",
+    cursor: "pointer",
+  }),
+  singleValue: (base) => ({
+    ...base,
+    color: "var(--color-base-content)",
+  }),
+  input: (base) => ({
+    ...base,
+    color: "var(--color-base-content)",
+    backgroundColor: "transparent",
+  }),
+  placeholder: (base) => ({
+    ...base,
+    color: "color-mix(in oklch, var(--color-base-content) 45%, transparent)",
+  }),
+  indicatorSeparator: (base) => ({
+    ...base,
+    backgroundColor: "var(--color-base-300)",
+  }),
+  dropdownIndicator: (base) => ({
+    ...base,
+    color: "color-mix(in oklch, var(--color-base-content) 60%, transparent)",
+  }),
+  clearIndicator: (base) => ({
+    ...base,
+    color: "color-mix(in oklch, var(--color-base-content) 60%, transparent)",
+    "&:hover": { color: "var(--color-error)" },
+  }),
+  noOptionsMessage: (base) => ({
+    ...base,
+    color: "var(--color-base-content)",
+    backgroundColor: "var(--color-base-100)",
+  }),
+  loadingMessage: (base) => ({
+    ...base,
+    color: "var(--color-base-content)",
+    backgroundColor: "var(--color-base-100)",
+  }),
 };
 
 function calculateAtmStrike(currentPrice: number, strikeStep: number): number {
@@ -506,7 +576,11 @@ export default function TraderBuilderView() {
     exit_ws: 0,
     margin_required: 0,
     status: "PRECHECK",
+    trader_supergroup_ids: [] as number[],
   });
+  const [supergroups, setSupergroups] = useState<TraderSuperGroup[]>([]);
+  const [loadingSupergroups, setLoadingSupergroups] = useState(false);
+  const [selectedSupergroupIds, setSelectedSupergroupIds] = useState<number[]>([]);
   const selectionReq = useRef(0);
   const pendingCreate = useRef<Promise<StrategyBuilder> | null>(null);
 
@@ -537,6 +611,28 @@ export default function TraderBuilderView() {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSupergroups() {
+      setLoadingSupergroups(true);
+      try {
+        const rows = await listTraderSuperGroups();
+        if (!cancelled) setSupergroups(rows);
+      } catch (e) {
+        if (!cancelled) {
+          alert.error(e instanceof Error ? e.message : "Failed to load supergroups");
+        }
+      } finally {
+        if (!cancelled) setLoadingSupergroups(false);
+      }
+    }
+    void loadSupergroups();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -727,6 +823,7 @@ export default function TraderBuilderView() {
       margin_required: marginRequired,
       strategy_template_id: selectedTemplateId,
       supergroup_ids: [],
+      trader_supergroup_ids: selectedSupergroupIds,
     };
     if (selectedTemplate?.leg_preset_config) {
       if (needsExpiry && !nextExpiry) {
@@ -821,6 +918,7 @@ export default function TraderBuilderView() {
       margin_required: marginRequired,
       strategy_template_id: selectedTemplateId,
       supergroup_ids: [],
+      trader_supergroup_ids: selectedSupergroupIds,
     };
     if (selectedTemplate?.leg_preset_config && underlying) {
       if (atmStrike == null || atmStrike <= 0) {
@@ -965,9 +1063,23 @@ export default function TraderBuilderView() {
   };
 
   const handleActivate = async () => {
+    if (selectedSupergroupIds.length === 0) {
+      alert.error("Select at least one supergroup before activating");
+      return;
+    }
     setBusy("activate");
     try {
-      const builder = await ensureBuilder();
+      let builder = await ensureBuilder();
+      const currentIds = builder.trader_supergroup_ids ?? [];
+      const same =
+        currentIds.length === selectedSupergroupIds.length &&
+        selectedSupergroupIds.every((id) => currentIds.includes(id));
+      if (!same) {
+        builder = await updateTraderBuilder(builder.id, {
+          trader_supergroup_ids: selectedSupergroupIds,
+        });
+        setCreatedBuilder(builder);
+      }
       const updated = await activateTraderBuilder(builder.id);
       setCreatedBuilder(updated);
       alert.success("Strategy created");
@@ -979,6 +1091,23 @@ export default function TraderBuilderView() {
     }
   };
 
+  const toggleSupergroup = async (groupId: number, checked: boolean) => {
+    const next = checked
+      ? [...selectedSupergroupIds, groupId]
+      : selectedSupergroupIds.filter((id) => id !== groupId);
+    setSelectedSupergroupIds(next);
+    if (!createdBuilder) return;
+    try {
+      const updated = await updateTraderBuilder(createdBuilder.id, {
+        trader_supergroup_ids: next,
+      });
+      setCreatedBuilder(updated);
+    } catch (e) {
+      setSelectedSupergroupIds(selectedSupergroupIds);
+      alert.error(e instanceof Error ? e.message : "Failed to update supergroups");
+    }
+  };
+
   const openEdit = (builder: StrategyBuilder) => {
     setEditing(builder);
     setEditForm({
@@ -987,6 +1116,7 @@ export default function TraderBuilderView() {
       exit_ws: Number(builder.exit_ws),
       margin_required: Number(builder.margin_required),
       status: builder.status,
+      trader_supergroup_ids: [...(builder.trader_supergroup_ids ?? [])],
     });
   };
 
@@ -1000,9 +1130,13 @@ export default function TraderBuilderView() {
         exit_ws: editForm.exit_ws,
         margin_required: editForm.margin_required,
         status: editForm.status,
+        trader_supergroup_ids: editForm.trader_supergroup_ids,
       });
       setBuilders((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-      if (createdBuilder?.id === updated.id) setCreatedBuilder(updated);
+      if (createdBuilder?.id === updated.id) {
+        setCreatedBuilder(updated);
+        setSelectedSupergroupIds([...(updated.trader_supergroup_ids ?? [])]);
+      }
       setEditing(null);
       alert.success("Builder updated");
     } catch (e) {
@@ -1178,15 +1312,7 @@ export default function TraderBuilderView() {
                 menuPortalTarget={
                   typeof document !== "undefined" ? document.body : null
                 }
-                styles={{
-                  control: (base) => ({
-                    ...base,
-                    minHeight: 36,
-                    backgroundColor: "var(--fallback-b1,oklch(var(--b1)))",
-                    borderColor: "var(--fallback-bc,oklch(var(--bc)/0.2))",
-                  }),
-                  menuPortal: (base) => ({ ...base, zIndex: 60 }),
-                }}
+                styles={underlyingSelectStyles}
               />
               {atmStrike != null ? (
                 <span className="text-xs tabular-nums text-base-content/45">
@@ -1328,6 +1454,45 @@ export default function TraderBuilderView() {
                   />
                 </div>
               ))}
+            </div>
+
+            <div className="flex w-full flex-col gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-base-content/45">
+                Supergroups
+              </span>
+              <div className="h-28 overflow-y-auto rounded-btn border border-base-300 bg-base-100 p-2 space-y-1">
+                {supergroups.length === 0 ? (
+                  <p className="px-1 text-sm text-base-content/50">
+                    {loadingSupergroups
+                      ? "Loading supergroups…"
+                      : "No supergroups yet — create one under Supergroups"}
+                  </p>
+                ) : (
+                  supergroups.map((sg) => (
+                    <label
+                      key={sg.id}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-base-200"
+                    >
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-xs checkbox-primary"
+                        checked={selectedSupergroupIds.includes(sg.id)}
+                        onChange={(e) => void toggleSupergroup(sg.id, e.target.checked)}
+                        disabled={loadingSupergroups || busy != null}
+                      />
+                      <span>
+                        {sg.name}
+                        <span className="ml-1 text-xs text-base-content/45">
+                          ({sg.profiles.length})
+                        </span>
+                      </span>
+                    </label>
+                  ))
+                )}
+              </div>
+              <span className="text-xs text-base-content/50">
+                Required to activate — strategy goes only to profiles in ticked groups
+              </span>
             </div>
 
             <div className="flex flex-wrap gap-2 pt-1">
@@ -1538,6 +1703,44 @@ export default function TraderBuilderView() {
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs text-base-content/60">Supergroups</span>
+              <div className="h-28 overflow-y-auto rounded-btn border border-base-300 bg-base-100 p-2 space-y-1">
+                {supergroups.length === 0 ? (
+                  <p className="px-1 text-sm text-base-content/50">
+                    {loadingSupergroups ? "Loading…" : "No supergroups available"}
+                  </p>
+                ) : (
+                  supergroups.map((sg) => (
+                    <label
+                      key={sg.id}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-base-200"
+                    >
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-xs checkbox-primary"
+                        checked={editForm.trader_supergroup_ids.includes(sg.id)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEditForm((f) => ({
+                            ...f,
+                            trader_supergroup_ids: checked
+                              ? [...f.trader_supergroup_ids, sg.id]
+                              : f.trader_supergroup_ids.filter((id) => id !== sg.id),
+                          }));
+                        }}
+                      />
+                      <span>
+                        {sg.name}
+                        <span className="ml-1 text-xs text-base-content/45">
+                          ({sg.profiles.length})
+                        </span>
+                      </span>
+                    </label>
+                  ))
+                )}
               </div>
             </div>
             <div className="modal-action">

@@ -20,6 +20,10 @@ const TraderProfilesView = dynamic(
   () => import("@/components/trader/TraderProfilesView"),
   { ssr: false, loading: () => <ViewLoading /> }
 );
+const TraderSupergroupsView = dynamic(
+  () => import("@/components/trader/TraderSupergroupsView"),
+  { ssr: false, loading: () => <ViewLoading /> }
+);
 const TraderAlertsView = dynamic(
   () => import("@/components/trader/TraderAlertsView"),
   { ssr: false, loading: () => <ViewLoading /> }
@@ -37,6 +41,7 @@ function resolveView(raw: string | null): TraderView {
   if (
     raw === "strategies" ||
     raw === "profiles" ||
+    raw === "supergroups" ||
     raw === "builder" ||
     raw === "alerts"
   ) {
@@ -68,6 +73,8 @@ function TraderTerminalInner() {
             <TraderBuilderView />
           ) : view === "profiles" ? (
             <TraderProfilesView />
+          ) : view === "supergroups" ? (
+            <TraderSupergroupsView />
           ) : view === "alerts" ? (
             <TraderAlertsView />
           ) : (
