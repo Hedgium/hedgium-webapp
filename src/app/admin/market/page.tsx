@@ -10,12 +10,14 @@ import {
   Package,
   Pencil,
   Plus,
+  RefreshCw,
   Ruler,
   Search,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import CorporateActionsPanel from "@/components/admin/CorporateActionsPanel";
 import ResearchReportHtmlModal from "@/components/admin/ResearchReportHtmlModal";
 import SessionCalendarPanel from "@/components/admin/SessionCalendarPanel";
 
@@ -60,6 +62,7 @@ const REPORT_ORDERING_OPTIONS = [
 type MarketTabId =
   | "strike-steps"
   | "contract-lots"
+  | "corporate-actions"
   | "research-reports"
   | "session-calendar";
 
@@ -84,6 +87,14 @@ const MARKET_TABS: {
     description:
       "Economic lot sizes per underlying and exchange. Used when broker CSV reports incorrect values.",
     icon: Package,
+  },
+  {
+    id: "corporate-actions",
+    label: "Corporate actions",
+    shortLabel: "CA",
+    description:
+      "F&O strike remaps from NSE corporate actions. Open-cycle symbols are renamed; closed history is left alone.",
+    icon: RefreshCw,
   },
   {
     id: "research-reports",
@@ -1090,6 +1101,8 @@ export default function AdminMarketPage() {
           )}
         </>
       )}
+
+      {activeTab === "corporate-actions" && <CorporateActionsPanel />}
 
       {activeTab === "session-calendar" && <SessionCalendarPanel />}
       </section>
