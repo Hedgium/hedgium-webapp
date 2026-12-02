@@ -185,12 +185,20 @@ export async function getTraderStrategyPositions(
   return readJson(res);
 }
 
-export async function getTraderStrategyTradeCycles(id: number, page = 1) {
+export async function getTraderStrategyTradeCycles(id: number, page = 1, pageSize = 100) {
   const res = await authFetch(
-    `trader/strategies/${id}/trade-cycles/?page=${page}&page_size=20`,
+    `trader/strategies/${id}/trade-cycles/?page=${page}&page_size=${pageSize}`,
     { cache: "no-store" }
   );
   return readJson<Paginated<TraderTradeCycleRow>>(res);
+}
+
+export async function getTraderStrategySpotSnapshots(id: number, page = 1, pageSize = 25) {
+  const res = await authFetch(
+    `trader/strategies/${id}/spot-snapshots/?page=${page}&page_size=${pageSize}`,
+    { cache: "no-store" }
+  );
+  return readJson<Paginated<import("@/types/trader").TraderSpotSnapshot>>(res);
 }
 
 export async function getTraderStrategySnapshots(id: number, page = 1) {

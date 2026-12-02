@@ -4,30 +4,21 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Check, Radio, RefreshCw, X } from "lucide-react";
 import useAlert from "@/hooks/useAlert";
+import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import {
   getTraderLiveMargin,
-  getTraderStrategy,
-  getTraderStrategyAdjustments,
   getTraderStrategyCounts,
-  getTraderStrategyPositions,
-  getTraderStrategySnapshots,
   getTraderStrategySpots,
-  getTraderStrategyTradeCycles,
   listTraderProfiles,
   listTraderStrategies,
   refreshTraderProfileMargin,
 } from "@/services/trader";
 import { useTraderStore } from "@/store/traderStore";
 import type {
-  TraderAdjustment,
-  TraderMetricSnapshot,
   TraderProfile,
   TraderStrategyCounts,
-  TraderStrategyDetail,
-  TraderStrategyPositions,
   TraderStrategyRow,
-  TraderTradeCycleRow,
 } from "@/types/trader";
 import TraderStrategyDetailModal from "./TraderStrategyDetail";
 import {
@@ -101,12 +92,6 @@ export default function TraderStrategiesView() {
   >({});
   const [profiles, setProfiles] = useState<TraderProfile[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [strategyMeta, setStrategyMeta] = useState<TraderStrategyDetail | null>(null);
-  const [positions, setPositions] = useState<TraderStrategyPositions | null>(null);
-  const [adjustments, setAdjustments] = useState<TraderAdjustment[]>([]);
-  const [cycles, setCycles] = useState<TraderTradeCycleRow[]>([]);
-  const [snapshots, setSnapshots] = useState<TraderMetricSnapshot[]>([]);
   const [liveOpen, setLiveOpen] = useState(false);
   const [liveMargin, setLiveMargin] = useState<Record<string, unknown> | null>(null);
   const [marginBusy, setMarginBusy] = useState(false);
@@ -116,37 +101,53 @@ export default function TraderStrategiesView() {
     return profiles.find((p) => p.id === defaultProfileId) ?? profiles[0] ?? null;
   }, [profiles, defaultProfileId]);
 
-  const loadStrategies = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await listTraderStrategies({
-        completed: completed === "" ? undefined : completed === "true",
-        pageSize: 100,
-        orderBy,
-      });
-      const results = data.results ?? [];
-      setRows(results);
-      const ids = results.map((row) => row.id);
-      const [countRows, spotRows] = await Promise.all([
-        getTraderStrategyCounts(ids).catch(() => []),
-        getTraderStrategySpots(ids).catch(() => []),
-      ]);
-      const countMap: Record<number, TraderStrategyCounts> = {};
-      for (const row of countRows) countMap[row.strategy_id] = row;
-      const spotMap: Record<number, Record<string, number>> = {};
-      for (const row of spotRows) {
-        spotMap[row.strategy_id] = row.spots && typeof row.spots === "object" ? row.spots : {};
+  const STRATEGIES_POLL_MS = 25_000;
+
+  const loadStrategies = useCallback(
+    async (options?: { background?: boolean }) => {
+      const background = options?.background === true;
+      if (!background) setLoading(true);
+      try {
+        const data = await listTraderStrategies({
+          completed: completed === "" ? undefined : completed === "true",
+          pageSize: 100,
+          orderBy,
+        });
+        const results = data.results ?? [];
+        setRows(results);
+        const ids = results.map((row) => row.id);
+        const [countRows, spotRows] = await Promise.all([
+          getTraderStrategyCounts(ids).catch(() => []),
+          getTraderStrategySpots(ids).catch(() => []),
+        ]);
+        const countMap: Record<number, TraderStrategyCounts> = {};
+        for (const row of countRows) countMap[row.strategy_id] = row;
+        const spotMap: Record<number, Record<string, number>> = {};
+        for (const row of spotRows) {
+          spotMap[row.strategy_id] = row.spots && typeof row.spots === "object" ? row.spots : {};
+        }
+        setCountsByStrategy(countMap);
+        setSpotsByStrategy(spotMap);
+      } catch (e) {
+        if (!background) {
+          alert.error(e instanceof Error ? e.message : "Failed to load strategies");
+        }
+      } finally {
+        if (!background) setLoading(false);
       }
-      setCountsByStrategy(countMap);
-      setSpotsByStrategy(spotMap);
-    } catch (e) {
-      alert.error(e instanceof Error ? e.message : "Failed to load strategies");
-    } finally {
-      setLoading(false);
-    }
-    // useAlert() is not referentially stable; omit from deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [completed, orderBy]);
+      // useAlert() is not referentially stable; omit from deps.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [completed, orderBy]
+  );
+
+  const filtersAreDefault = orderBy === "-created_at" && completed === "false";
+
+  useVisibilityAwareInterval(
+    () => loadStrategies({ background: true }),
+    STRATEGIES_POLL_MS,
+    { runImmediately: false, enabled: filtersAreDefault }
+  );
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -187,33 +188,8 @@ export default function TraderStrategiesView() {
     };
   }, [activeProfile]);
 
-  const openDetail = async (id: number) => {
+  const openDetail = (id: number) => {
     setSelectedId(id);
-    setDetailLoading(true);
-    setStrategyMeta(null);
-    setPositions(null);
-    setAdjustments([]);
-    setCycles([]);
-    setSnapshots([]);
-    try {
-      const [meta, book, adjustmentPage, cyclePage, snapshotPage] = await Promise.all([
-        getTraderStrategy(id),
-        getTraderStrategyPositions(id),
-        getTraderStrategyAdjustments(id),
-        getTraderStrategyTradeCycles(id),
-        getTraderStrategySnapshots(id),
-      ]);
-      setStrategyMeta(meta);
-      setPositions(book);
-      setAdjustments(adjustmentPage.results ?? []);
-      setCycles(cyclePage.results ?? []);
-      setSnapshots(snapshotPage.results ?? []);
-    } catch (e) {
-      alert.error(e instanceof Error ? e.message : "Failed to load strategy");
-      setSelectedId(null);
-    } finally {
-      setDetailLoading(false);
-    }
   };
 
   const refreshMargin = async () => {
@@ -654,13 +630,9 @@ export default function TraderStrategiesView() {
 
       {selectedId != null && (
         <TraderStrategyDetailModal
-          strategy={strategyMeta}
-          positions={positions}
-          adjustments={adjustments}
-          cycles={cycles}
-          snapshots={snapshots}
-          loading={detailLoading}
+          strategyId={selectedId}
           onClose={() => setSelectedId(null)}
+          onRefresh={() => void loadStrategies()}
         />
       )}
 

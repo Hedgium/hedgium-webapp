@@ -43,15 +43,20 @@ interface PaginatedAdjustments {
 
 function Adjustment({
   adj,
+  strategyId,
+  apiScope = "admin",
   onDelete,
   onDuplicate,
   canDuplicate,
 }: {
   adj: AdjustmentData;
+  strategyId?: number;
+  apiScope?: "admin" | "trader";
   onDelete?: () => void;
   onDuplicate?: (adj: AdjustmentData) => void;
   canDuplicate?: boolean;
 }) {
+  const isTrader = apiScope === "trader" && strategyId != null;
   const [open, setOpen] = useState(false);
   const [adjustment, setAdjustment] = useState(adj);
   const [deleting, setDeleting] = useState(false);
@@ -88,7 +93,10 @@ function Adjustment({
   async function approveAdjustment(adjId: number) {
     setApproving(true);
     try {
-      const res = await authFetch(`myadmin/approve-adjustment/${adjId}/`, {
+      const approvePath = isTrader
+        ? `trader/strategies/${strategyId}/adjustments/${adjId}/approve/`
+        : `myadmin/approve-adjustment/${adjId}/`;
+      const res = await authFetch(approvePath, {
         method: "POST",
       });
       if (res.ok) {
@@ -117,7 +125,10 @@ function Adjustment({
 
     setDeleting(true);
     try {
-      const res = await authFetch(`strategies/adjustments/${adjId}/`, {
+      const deletePath = isTrader
+        ? `trader/strategies/${strategyId}/adjustments/${adjId}/`
+        : `strategies/adjustments/${adjId}/`;
+      const res = await authFetch(deletePath, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -275,13 +286,16 @@ export default function Adjustments({
   onRefresh,
   onDuplicate,
   canDuplicate = false,
+  apiScope = "admin",
 }: {
   strategyId: number;
   refreshVersion?: number;
   onRefresh?: () => void;
   onDuplicate?: (adj: AdjustmentData) => void;
   canDuplicate?: boolean;
+  apiScope?: "admin" | "trader";
 }) {
+  const isTrader = apiScope === "trader";
   const [adjustments, setAdjustments] = useState<AdjustmentData[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [nextPage, setNextPage] = useState<number | null>(null);
@@ -293,9 +307,10 @@ export default function Adjustments({
       const setBusy = append ? setLoadingMore : setLoading;
       setBusy(true);
       try {
-        const res = await authFetch(
-          `myadmin/strategies/${strategyId}/adjustments/?page=${page}&page_size=${ADJUSTMENTS_PAGE_SIZE}`
-        );
+        const listPath = isTrader
+          ? `trader/strategies/${strategyId}/adjustments/?page=${page}&page_size=${ADJUSTMENTS_PAGE_SIZE}`
+          : `myadmin/strategies/${strategyId}/adjustments/?page=${page}&page_size=${ADJUSTMENTS_PAGE_SIZE}`;
+        const res = await authFetch(listPath);
         if (!res.ok) {
           throw new Error("Failed to fetch adjustments");
         }
@@ -343,6 +358,8 @@ export default function Adjustments({
         <Adjustment
           key={adj.id}
           adj={adj}
+          strategyId={strategyId}
+          apiScope={apiScope}
           onDelete={handleDelete}
           onDuplicate={onDuplicate}
           canDuplicate={canDuplicate}

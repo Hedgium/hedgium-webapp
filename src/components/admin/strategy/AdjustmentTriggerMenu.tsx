@@ -116,10 +116,12 @@ export default function AdjustmentTriggerMenu({
   strategyId,
   onManual,
   onProposed,
+  apiScope = "admin",
 }: {
   strategyId: number;
   onManual: (expiry?: string) => void;
   onProposed: (values: ManualAdjustmentInitialValues) => void;
+  apiScope?: "admin" | "trader";
 }) {
   const alert = useAlert();
   const [pendingAction, setPendingAction] = useState<ProposeAdjustmentAction | null>(
@@ -138,7 +140,7 @@ export default function AdjustmentTriggerMenu({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchStrategyBookExpiries(strategyId).then((rows) => {
+    void fetchStrategyBookExpiries(strategyId, apiScope).then((rows) => {
       if (cancelled) return;
       const first = rows[0]?.expiry ?? null;
       const last = rows.length ? rows[rows.length - 1].expiry : null;
@@ -178,7 +180,7 @@ export default function AdjustmentTriggerMenu({
     setPendingAction(action);
     const expiry = expiryForAction(action);
     try {
-      const result = await proposeStrategyAdjustment(strategyId, action, expiry);
+      const result = await proposeStrategyAdjustment(strategyId, action, expiry, apiScope);
       if (result.ok === false) {
         alert.error(result.message);
         return;

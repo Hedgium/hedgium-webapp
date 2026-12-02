@@ -117,6 +117,8 @@ export interface TraderStrategyDetail {
   margin_required?: number;
   exchange?: string;
   underlying_names?: string[];
+  underlying_instrument_tokens?: Record<string, number>;
+  multiplier_allowed?: boolean;
   created_at: string;
   source?: string | null;
   is_active: boolean;

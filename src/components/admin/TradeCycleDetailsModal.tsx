@@ -27,6 +27,7 @@ import {
     type PositionOrderIntent,
 } from "@/services/tradeCycles";
 import { modifyOrder, cancelOrder } from "@/services/liveTradingActions";
+import { traderModifyOrder, traderCancelOrder } from "@/services/trader";
 import type { LivePosition } from "@/types/positions";
 
 const MarketDepthModal = dynamic(() => import("@/components/market/MarketDepthModal"), {
@@ -122,6 +123,9 @@ interface TradeCycleDetailsModalProps {
     tradeCycleId: number;
     tradeCycle?: { id: number; profile_id?: number } | null;
     onClose: () => void;
+    embedded?: boolean;
+    apiScope?: "admin" | "trader";
+    strategyId?: number;
 }
 
 const TERMINAL_ORDER_STATUSES = new Set([
@@ -295,7 +299,11 @@ export default function TradeCycleDetailsModal({
     tradeCycleId,
     tradeCycle,
     onClose,
+    embedded = false,
+    apiScope = "admin",
+    strategyId,
 }: TradeCycleDetailsModalProps) {
+    const isTraderScope = apiScope === "trader" && strategyId != null;
     const [data, setData] = useState<TradeCycleDetails | null>(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -355,9 +363,10 @@ export default function TradeCycleDetailsModal({
             }
             setError(null);
 
-            const res = await authFetch(
-                `trade-cycles/${tradeCycleId}/details/?load_all=true&with_market=true`
-            );
+            const detailsPath = isTraderScope
+                ? `trader/strategies/${strategyId}/trade-cycles/${tradeCycleId}/details/?load_all=true&with_market=true`
+                : `trade-cycles/${tradeCycleId}/details/?load_all=true&with_market=true`;
+            const res = await authFetch(detailsPath);
             if (!res.ok) {
                 throw new Error("Failed to fetch trade cycle details");
             }
@@ -388,7 +397,10 @@ export default function TradeCycleDetailsModal({
             setLoadingLivePositions(true);
             setLivePositionsError(null);
             try {
-                const response = await authFetch(`positions/live/positions/${pid}/`);
+                const posPath = isTraderScope
+                    ? `trader/profiles/${pid}/live/positions/`
+                    : `positions/live/positions/${pid}/`;
+                const response = await authFetch(posPath);
                 const body = await response.json();
                 if (body.status !== "success") {
                     throw new Error(liveApiError(body, "Failed to fetch live positions"));
@@ -426,7 +438,10 @@ export default function TradeCycleDetailsModal({
             setLoadingLiveOrders(true);
             setLiveOrdersError(null);
             try {
-                const response = await authFetch(`orders/live/orders/${pid}/`);
+                const ordPath = isTraderScope
+                    ? `trader/profiles/${pid}/live/orders/`
+                    : `orders/live/orders/${pid}/`;
+                const response = await authFetch(ordPath);
                 const body = await response.json();
                 if (body.status !== "success") {
                     throw new Error(liveApiError(body, "Failed to fetch live orders"));
@@ -537,7 +552,10 @@ export default function TradeCycleDetailsModal({
 
         setExitingAll(true);
         try {
-            const { ok, data: body } = await exitAllPositions(tradeCycleId);
+            const exitAllPath = isTraderScope
+                ? `trader/strategies/${strategyId}/trade-cycles/${tradeCycleId}/exit-all/`
+                : undefined;
+            const { ok, data: body } = await exitAllPositions(tradeCycleId, exitAllPath);
             const detail =
                 typeof body.detail === "string" ? body.detail : "Failed to exit positions";
             if (ok && body.status === "success") {
@@ -584,11 +602,18 @@ export default function TradeCycleDetailsModal({
 
         setExitingPosition(true);
         try {
-            const { ok, data } = await placePositionOrder(tradeCycleId, {
-                position_id: exitPosition.id,
-                intent: exitIntent,
-                quantity: parsedQty,
-            });
+            const orderPath = isTraderScope
+                ? `trader/strategies/${strategyId}/trade-cycles/${tradeCycleId}/place-position-order/`
+                : undefined;
+            const { ok, data } = await placePositionOrder(
+                tradeCycleId,
+                {
+                    position_id: exitPosition.id,
+                    intent: exitIntent,
+                    quantity: parsedQty,
+                },
+                orderPath
+            );
             const detail =
                 typeof data.detail === "string" ? data.detail : "Failed to place position order";
             if (ok && data.status === "success") {
@@ -634,6 +659,16 @@ export default function TradeCycleDetailsModal({
     }
 
     async function refreshStoredPnl(resolvedProfileId?: number) {
+        if (isTraderScope) {
+            try {
+                setRefreshingStored(true);
+                setError(null);
+                await fetchDetails({ silent: true });
+            } finally {
+                setRefreshingStored(false);
+            }
+            return;
+        }
         try {
             setRefreshingStored(true);
             setError(null);
@@ -734,12 +769,15 @@ export default function TradeCycleDetailsModal({
 
         setModifyingOrder(true);
         try {
-            const { data: body } = await modifyOrder(profileId, selectedLiveOrder.order_id, {
+            const modifyPayload = {
                 quantity: parsedQuantity,
                 price: parsedPrice,
                 tradingsymbol: modifyForm.tradingsymbol,
                 exchange: modifyForm.exchange,
-            });
+            };
+            const body = isTraderScope
+                ? (await traderModifyOrder(profileId, selectedLiveOrder.order_id, modifyPayload)).data
+                : (await modifyOrder(profileId, selectedLiveOrder.order_id, modifyPayload)).data;
 
             if (body.status === "success") {
                 alert.success("Order modified successfully");
@@ -761,7 +799,17 @@ export default function TradeCycleDetailsModal({
         if (!confirm("Are you sure you want to cancel this order?")) return;
 
         try {
-            const { ok, data: body } = await cancelOrder(profileId, orderId);
+            let ok = false;
+            let body: Record<string, unknown> = {};
+            if (isTraderScope) {
+                const res = await traderCancelOrder(profileId, orderId);
+                ok = res.ok;
+                body = res.data as Record<string, unknown>;
+            } else {
+                const res = await cancelOrder(profileId, orderId);
+                ok = res.ok;
+                body = res.data as Record<string, unknown>;
+            }
             if (body.status === "success" || ok) {
                 alert.success("Order cancelled successfully");
                 await fetchLiveOrders(data, profileId);
@@ -797,7 +845,7 @@ export default function TradeCycleDetailsModal({
             await fetchLiveOrders(next, pid);
             if (cancelled) return;
             // Same as before: kick off broker→DB PnL refresh on open.
-            if (pid) {
+            if (pid && !isTraderScope) {
                 void refreshStoredPnl(pid);
             }
         })();
@@ -850,49 +898,55 @@ export default function TradeCycleDetailsModal({
 
     return (
         <div
-            className="fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="trade-cycle-details-title"
+            className={
+                embedded
+                    ? "flex min-h-0 flex-col bg-base-100"
+                    : "fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl"
+            }
+            role={embedded ? undefined : "dialog"}
+            aria-modal={embedded ? undefined : "true"}
+            aria-labelledby={embedded ? undefined : "trade-cycle-details-title"}
         >
-            <header className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
-                <div className="min-w-0">
-                    <h3 id="trade-cycle-details-title" className="truncate text-lg font-semibold">
-                        Trade cycle details
-                    </h3>
-                    {loading ? (
-                        <div className="mt-1 h-4 max-w-xs animate-pulse rounded bg-base-300/70" aria-hidden />
-                    ) : data?.trade_cycle?.name ? (
-                        <p className="truncate text-sm text-base-content/70">{data.trade_cycle.name}</p>
-                    ) : null}
-                    {!loading && underlyings.length > 0 ? (
-                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-base-content/70">
-                            {underlyings.map((row) => (
-                                <p key={row.symbol} className="tabular-nums">
-                                    {underlyings.length > 1 ? (
-                                        <span className="font-medium text-base-content/80">{row.symbol} </span>
-                                    ) : null}
-                                    Spot {formatMarketNumber(row.spot)}
-                                    <span className="px-1.5 text-base-content/30">·</span>
-                                    Strike step {formatMarketNumber(row.strike_step)}
-                                    <span className="px-1.5 text-base-content/30">·</span>
-                                    ATM {formatMarketNumber(row.atm)}
-                                </p>
-                            ))}
-                        </div>
-                    ) : null}
-                </div>
-                <button
-                    type="button"
-                    className="btn btn-sm btn-ghost btn-square"
-                    onClick={onClose}
-                    aria-label="Close"
-                >
-                    <X size={20} />
-                </button>
-            </header>
+            {!embedded && (
+                <header className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
+                    <div className="min-w-0">
+                        <h3 id="trade-cycle-details-title" className="truncate text-lg font-semibold">
+                            Trade cycle details
+                        </h3>
+                        {loading ? (
+                            <div className="mt-1 h-4 max-w-xs animate-pulse rounded bg-base-300/70" aria-hidden />
+                        ) : data?.trade_cycle?.name ? (
+                            <p className="truncate text-sm text-base-content/70">{data.trade_cycle.name}</p>
+                        ) : null}
+                        {!loading && underlyings.length > 0 ? (
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-base-content/70">
+                                {underlyings.map((row) => (
+                                    <p key={row.symbol} className="tabular-nums">
+                                        {underlyings.length > 1 ? (
+                                            <span className="font-medium text-base-content/80">{row.symbol} </span>
+                                        ) : null}
+                                        Spot {formatMarketNumber(row.spot)}
+                                        <span className="px-1.5 text-base-content/30">·</span>
+                                        Strike step {formatMarketNumber(row.strike_step)}
+                                        <span className="px-1.5 text-base-content/30">·</span>
+                                        ATM {formatMarketNumber(row.atm)}
+                                    </p>
+                                ))}
+                            </div>
+                        ) : null}
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-square"
+                        onClick={onClose}
+                        aria-label="Close"
+                    >
+                        <X size={20} />
+                    </button>
+                </header>
+            )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className={embedded ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto p-4"}>
                 {loading && !data && <TradeCycleDetailsModalSkeleton />}
 
                 {error && (
