@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import {  usePathname } from "next/navigation";
 import { useRouter } from "nextjs-toploader/app";
 import { useAuthStore } from "@/store/authStore";
-import { isOnboardingIncomplete, onboardingPathForUser } from "@/lib/onboardingSteps";
+import { isOnboardingIncomplete, onboardingPathForUser, skipsForcedOnboarding } from "@/lib/onboardingSteps";
 
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { accessToken, isInitializing, user } = useAuthStore();
@@ -19,7 +19,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
   if (!accessToken) return null;
 
-  const incomplete = isOnboardingIncomplete(user);
+  const incomplete = !skipsForcedOnboarding(user) && isOnboardingIncomplete(user);
   const legalOnly = user?.onboarding?.pending?.some((p) =>
     ["terms", "fees", "mandate"].includes(p)
   );

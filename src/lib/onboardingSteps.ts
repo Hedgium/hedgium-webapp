@@ -148,6 +148,13 @@ export function resolveOnboardingStep(
   return stepFromOnboarding(onboarding, hasAccessToken, signupStep, clientType);
 }
 
+/** Staff accounts are not clients; pending terms must not lock them out of the app. */
+export function skipsForcedOnboarding(
+  user: { is_staff?: boolean; is_superuser?: boolean } | null | undefined
+): boolean {
+  return Boolean(user?.is_staff || user?.is_superuser);
+}
+
 export function isOnboardingIncomplete(
   userOrSignupStep: OnboardingUserLike | string | null | undefined
 ): boolean {
