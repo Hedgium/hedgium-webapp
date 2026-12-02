@@ -220,7 +220,7 @@ export default function ProfilesPage() {
     searchQuery;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="p-6 w-full max-w-[1600px] mx-auto">
       <div className="mb-6">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-base-300 pb-4">
           <div className="flex items-center gap-3 shrink-0">

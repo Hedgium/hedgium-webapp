@@ -69,6 +69,8 @@ type ClientPnlRow = {
   strategiesRunning: number;
   strategiesTotal: number;
   lastStrategyReceivedDays: number | null;
+  /** Calendar days since profile.created_at. Shown when no strategy has been received. */
+  profileCreatedDays: number | null;
   status: "idle" | "loading" | "done" | "error";
   error?: string;
   engine1Total: number | null;
@@ -149,7 +151,7 @@ function sortValue(row: ClientPnlRow, key: SortKey): number | string | null {
     case "strategiesRunning":
       return row.strategiesRunning;
     case "lastStrategyReceivedDays":
-      return row.lastStrategyReceivedDays;
+      return lastRecvDays(row);
     case "utilisedMargin":
       return row.margin?.utilised_total ?? null;
     case "engine1Total":
@@ -229,6 +231,25 @@ function lastTradeDaysClass(days: number | null | undefined): string {
   if (days == null || Number.isNaN(days)) return "text-base-content/60";
   if (days > LAST_TRADE_STALE_DAYS) return "text-error font-medium tabular-nums";
   return "tabular-nums";
+}
+
+/** IST calendar days, matching backend last_strategy_received_days. */
+function calendarDaysSinceIst(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const created = new Date(iso);
+  if (Number.isNaN(created.getTime())) return null;
+  const dayKey = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const [cy, cm, cd] = dayKey(created).split("-").map(Number);
+  const [ty, tm, td] = dayKey(new Date()).split("-").map(Number);
+  if (!cy || !cm || !cd || !ty || !tm || !td) return null;
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(cy, cm - 1, cd)) / 86_400_000);
+}
+
+function lastRecvDays(row: ClientPnlRow): number | null {
+  if (row.lastStrategyReceivedDays != null && !Number.isNaN(row.lastStrategyReceivedDays)) {
+    return row.lastStrategyReceivedDays;
+  }
+  return row.profileCreatedDays;
 }
 
 function e1PnlSum(
@@ -527,6 +548,7 @@ function profileToRow(profile: Profile, partial?: Partial<ClientPnlRow>): Client
     strategiesRunning: profile.strategies_running ?? 0,
     strategiesTotal: profile.strategies_total ?? 0,
     lastStrategyReceivedDays: profile.last_strategy_received_days ?? null,
+    profileCreatedDays: calendarDaysSinceIst(profile.created_at),
     status: "idle",
     engine1Total: null,
     engine1Pnl: null,
@@ -1181,12 +1203,17 @@ export default function AdminClientPnlPage() {
                   <td className="text-right tabular-nums">
                     {row.strategiesRunning}/{row.strategiesTotal}
                   </td>
-                  <td className={`text-right ${lastTradeDaysClass(row.lastStrategyReceivedDays)}`}>
-                    <span className="inline-flex items-center justify-end gap-0.5">
-                      {row.lastStrategyReceivedDays == null ||
-                      Number.isNaN(row.lastStrategyReceivedDays)
-                        ? "—"
-                        : row.lastStrategyReceivedDays}
+                  <td className={`text-right ${lastTradeDaysClass(lastRecvDays(row))}`}>
+                    <span
+                      className="inline-flex items-center justify-end gap-0.5"
+                      title={
+                        row.lastStrategyReceivedDays == null ||
+                        Number.isNaN(row.lastStrategyReceivedDays)
+                          ? "Days since profile created"
+                          : "Days since last strategy"
+                      }
+                    >
+                      {lastRecvDays(row) == null ? "—" : lastRecvDays(row)}
                       <button
                         type="button"
                         className="btn btn-ghost btn-xs btn-square"
