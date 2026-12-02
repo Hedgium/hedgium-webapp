@@ -193,6 +193,7 @@ export default function BuilderForm({
         strategy_template_id: null, // Default or fetch from API
         margin_required: 0,
         multiplier_allowed: false,
+        order_value_factor: null,
         adjustment_required: true,
         auto_approve_adjustments: false,
         auto_approve_max: null,
@@ -291,6 +292,10 @@ export default function BuilderForm({
                 strategy_template_id: initialData.strategy_template?.id || 1,
                 margin_required: initialData.margin_required || 0,
                 multiplier_allowed: initialData.multiplier_allowed ?? false,
+                order_value_factor:
+                    initialData.order_value_factor == null
+                        ? null
+                        : Number(initialData.order_value_factor),
                 adjustment_required: initialData.adjustment_required ?? true,
                 auto_approve_adjustments: initialData.auto_approve_adjustments ?? false,
                 auto_approve_max:
@@ -448,6 +453,7 @@ export default function BuilderForm({
             'shift_strike_distance_itm',
             'shift_strike_distance_otm',
             'sell_exposure_limit_lacs',
+            'order_value_factor',
         ]);
         if (nullableNumeric.has(name)) {
             if (value === '') {
@@ -747,6 +753,14 @@ export default function BuilderForm({
             e.preventDefault();
         }
         if (submittingRef.current) return;
+        const orderValueFactor = formData.order_value_factor;
+        if (
+            orderValueFactor != null &&
+            (!Number.isFinite(Number(orderValueFactor)) || Number(orderValueFactor) <= 0)
+        ) {
+            alert('Order value factor must be greater than 0, or left empty to use the profile factor.');
+            return;
+        }
         if (formData.auto_approve_adjustments) {
             const approveMax = formData.auto_approve_max;
             if (approveMax == null || !Number.isFinite(Number(approveMax)) || Number(approveMax) < 1) {
@@ -1308,6 +1322,27 @@ export default function BuilderForm({
                             className="toggle toggle-primary"
                         />
                     </label>
+                </div>
+
+                <div className="form-control">
+                    <label className="label py-0">
+                        <span className="label-text text-sm font-medium text-base-content/80 mb-1.5 flex items-center gap-1">
+                            Order value factor
+                            <span className="tooltip tooltip-right" data-tip="When set, replaces each profile's order value factor for batching on strategies from this builder. Leave empty to use the profile factor.">
+                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-base-300 text-base-content text-[10px] font-bold cursor-default select-none">i</span>
+                            </span>
+                        </span>
+                    </label>
+                    <input
+                        type="number"
+                        step="0.1"
+                        min="0.01"
+                        name="order_value_factor"
+                        value={optionalNumberValue(formData.order_value_factor)}
+                        onChange={handleChange}
+                        placeholder="Use profile factor"
+                        className="input input-bordered input-sm h-9 w-full"
+                    />
                 </div>
 
                 <div className="form-control">

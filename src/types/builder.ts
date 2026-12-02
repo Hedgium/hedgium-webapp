@@ -98,6 +98,8 @@ export interface StrategyBuilder {
     exit_pnl: number;
     margin_required: number;
     multiplier_allowed: boolean;
+    /** When set, replaces each profile's order value factor for batching. */
+    order_value_factor?: number | null;
     adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
@@ -140,6 +142,7 @@ export interface StrategyBuilderCreate {
     strategy_template_id?: number | null;
     margin_required?: number;
     multiplier_allowed?: boolean;
+    order_value_factor?: number | null;
     adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
@@ -174,6 +177,7 @@ export interface StrategyBuilderUpdate {
     strategy_template_id?: number;
     margin_required?: number;
     multiplier_allowed?: boolean;
+    order_value_factor?: number | null;
     adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
