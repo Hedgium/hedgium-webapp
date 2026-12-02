@@ -193,6 +193,7 @@ export default function BuilderForm({
         strategy_template_id: null, // Default or fetch from API
         margin_required: 0,
         multiplier_allowed: false,
+        adjustment_required: true,
         auto_approve_adjustments: false,
         auto_approve_max: null,
         auto_match_allowed: false,
@@ -290,6 +291,7 @@ export default function BuilderForm({
                 strategy_template_id: initialData.strategy_template?.id || 1,
                 margin_required: initialData.margin_required || 0,
                 multiplier_allowed: initialData.multiplier_allowed ?? false,
+                adjustment_required: initialData.adjustment_required ?? true,
                 auto_approve_adjustments: initialData.auto_approve_adjustments ?? false,
                 auto_approve_max:
                     initialData.auto_approve_max == null
@@ -410,7 +412,10 @@ export default function BuilderForm({
                 ...prev,
                 [name]: templateId,
                 name: isCreate && selected?.leg_preset_config ? '' : prev.name,
-                margin_required: selected?.minimum_capital || prev.margin_required || 0
+                margin_required: selected?.minimum_capital || prev.margin_required || 0,
+                ...(isCreate
+                    ? { adjustment_required: selected?.adjustment_required ?? true }
+                    : {}),
             }));
             return;
         }
@@ -1299,6 +1304,24 @@ export default function BuilderForm({
                             type="checkbox"
                             name="multiplier_allowed"
                             checked={formData.multiplier_allowed ?? false}
+                            onChange={handleChange}
+                            className="toggle toggle-primary"
+                        />
+                    </label>
+                </div>
+
+                <div className="form-control">
+                    <label className="label cursor-pointer justify-start gap-4 py-0">
+                        <span className="label-text text-sm font-medium text-base-content/80 flex items-center gap-1">
+                            Adjustment required
+                            <span className="tooltip tooltip-right" data-tip="When off, auto adjustment pushes are skipped. Manual staff pushes and the initial entry still run. Greeks stay on the dashboard.">
+                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-base-300 text-base-content text-[10px] font-bold cursor-default select-none">i</span>
+                            </span>
+                        </span>
+                        <input
+                            type="checkbox"
+                            name="adjustment_required"
+                            checked={formData.adjustment_required ?? true}
                             onChange={handleChange}
                             className="toggle toggle-primary"
                         />

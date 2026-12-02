@@ -98,6 +98,7 @@ export interface StrategyBuilder {
     exit_pnl: number;
     margin_required: number;
     multiplier_allowed: boolean;
+    adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;
@@ -139,6 +140,7 @@ export interface StrategyBuilderCreate {
     strategy_template_id?: number | null;
     margin_required?: number;
     multiplier_allowed?: boolean;
+    adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;
@@ -172,6 +174,7 @@ export interface StrategyBuilderUpdate {
     strategy_template_id?: number;
     margin_required?: number;
     multiplier_allowed?: boolean;
+    adjustment_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;

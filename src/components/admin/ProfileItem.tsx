@@ -472,7 +472,7 @@ export default function ProfileItem({ profile, onEdit, onAddPlan, onModifyPlan, 
                         ) : null}
                         <button
                             type="button"
-                            className={`px-2 py-0.5 rounded text-xs ${readyForTrade ? "bg-success/20 text-success" : "bg-error/15 text-error"}`}
+                            className={`cursor-pointer px-2 py-0.5 rounded text-xs disabled:cursor-wait ${readyForTrade ? "bg-success/20 text-success" : "bg-error/15 text-error"}`}
                             title={readyForTrade ? "Ready for trade. Click to turn off." : "Not ready for trade. Click to turn on."}
                             disabled={savingReadyForTrade}
                             onClick={() => void handleToggleReadyForTrade()}
@@ -670,21 +670,24 @@ export default function ProfileItem({ profile, onEdit, onAddPlan, onModifyPlan, 
                                         )}
                                     </button>
                                 </div>
-                                <div className="tooltip tooltip-bottom lg:tooltip-left" data-tip="Copy access token">
-                                    <button
-                                        type="button"
-                                        onClick={handleCopyBrokerToken}
-                                        disabled={isFetchingBrokerToken}
-                                        className="btn btn-ghost btn-sm btn-square"
-                                        aria-label="Copy broker access token"
-                                    >
-                                        {isFetchingBrokerToken ? (
-                                            <span className="loading loading-spinner loading-sm" />
-                                        ) : (
-                                            <Copy size={18} />
-                                        )}
-                                    </button>
-                                </div>
+                                {(profile.broker_name === "SHOONYA" ||
+                                    profile.broker_name === "ZERODHA") && (
+                                    <div className="tooltip tooltip-bottom lg:tooltip-left" data-tip="Copy access token">
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyBrokerToken}
+                                            disabled={isFetchingBrokerToken}
+                                            className="btn btn-ghost btn-sm btn-square"
+                                            aria-label="Copy broker access token"
+                                        >
+                                            {isFetchingBrokerToken ? (
+                                                <span className="loading loading-spinner loading-sm" />
+                                            ) : (
+                                                <Copy size={18} />
+                                            )}
+                                        </button>
+                                    </div>
+                                )}
                             </>
                         )}
                         <div
