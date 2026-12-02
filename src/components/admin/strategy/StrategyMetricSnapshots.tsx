@@ -242,12 +242,16 @@ function absDeltaForSymbol(
   return delta * spot;
 }
 
-async function collectAllSnapshots(strategyId: number): Promise<MetricSnapshotRow[]> {
+async function collectAllSnapshots(
+  strategyId: number,
+  endpointBase?: string
+): Promise<MetricSnapshotRow[]> {
+  const base = endpointBase ?? `myadmin/strategies/${strategyId}/metric-snapshots/`;
   const all: MetricSnapshotRow[] = [];
   let pageNum = 1;
   for (;;) {
     const res = await authFetch(
-      `myadmin/strategies/${strategyId}/metric-snapshots/?page=${pageNum}&page_size=${CSV_EXPORT_PAGE_SIZE}`
+      `${base}?page=${pageNum}&page_size=${CSV_EXPORT_PAGE_SIZE}`
     );
     if (!res.ok) {
       throw new Error("Failed to fetch metric snapshots for export.");
@@ -364,13 +368,16 @@ interface Props {
   strategyId: number;
   strategyName: string;
   onClose: () => void;
+  endpointBase?: string;
 }
 
 export default function StrategyMetricSnapshotsModal({
   strategyId,
   strategyName,
   onClose,
+  endpointBase,
 }: Props) {
+  const resolvedBase = endpointBase ?? `myadmin/strategies/${strategyId}/metric-snapshots/`;
   const [rows, setRows] = useState<MetricSnapshotRow[]>([]);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -384,7 +391,7 @@ export default function StrategyMetricSnapshotsModal({
       setError(null);
       try {
         const res = await authFetch(
-          `myadmin/strategies/${strategyId}/metric-snapshots/?page=${pageNum}&page_size=${PAGE_SIZE}`
+          `${resolvedBase}?page=${pageNum}&page_size=${PAGE_SIZE}`
         );
         if (!res.ok) {
           setError("Failed to load metric snapshots.");
@@ -411,7 +418,7 @@ export default function StrategyMetricSnapshotsModal({
     setDownloading(true);
     setError(null);
     try {
-      const allRows = await collectAllSnapshots(strategyId);
+      const allRows = await collectAllSnapshots(strategyId, resolvedBase);
       const csv = buildMetricSnapshotsCsv(allRows);
       triggerCsvDownload(
         `${sanitizeFilename(strategyName)}-metric-snapshots.csv`,

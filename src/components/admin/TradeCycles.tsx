@@ -17,6 +17,8 @@ const TradeCycleDetailsModal = lazy(
     tradeCycleId: number;
     tradeCycle?: { id: number; profile_id?: number } | null;
     onClose: () => void;
+    apiScope?: "admin" | "trader";
+    strategyId?: number;
   }>
 >;
 
@@ -32,7 +34,7 @@ type TradeCycleClient = {
   username: string;
 };
 
-type TradeCycle = {
+export type TradeCycle = {
   id: number;
   client: TradeCycleClient;
   profile: TradeCycleProfile;
@@ -112,6 +114,7 @@ type TradeCyclesProps = {
   trade_cycles: TradeCycle[];
   fetchTradeCycles: () => Promise<TradeCycle[] | void> | TradeCycle[] | void;
   multiplierAllowed?: boolean;
+  apiScope?: "admin" | "trader";
 };
 
 export default function TradeCycles({
@@ -119,7 +122,9 @@ export default function TradeCycles({
   trade_cycles,
   fetchTradeCycles,
   multiplierAllowed = false,
+  apiScope = "admin",
 }: TradeCyclesProps) {
+  const isTrader = apiScope === "trader";
   const [selectedCycles, setSelectedCycles] = useState<number[]>([]);
   const [selectedProfiles, setSelectedProfiles] = useState<number[]>([]);
   const [search, setSearch] = useState("");
@@ -167,7 +172,11 @@ export default function TradeCycles({
       LIVE_MARGIN_FETCH_CONCURRENCY,
       async (profileId) => {
         try {
-          const res = await authFetch(`profiles/live/margin/${profileId}/`);
+          const res = await authFetch(
+            isTrader
+              ? `trader/profiles/${profileId}/live/margin/`
+              : `profiles/live/margin/${profileId}/`
+          );
           if (!res.ok) return [profileId, null] as const;
           const data = await res.json();
           if (data.status === "success" && typeof data.net === "number") {
@@ -216,14 +225,27 @@ export default function TradeCycles({
 
   // 🔥 Fetch profiles (DON’T TOUCH existing trade_cycles)
   async function searchTradeCycles() {
-    if (!search.trim()) return;
+    if (!isTrader && !search.trim()) return;
 
     try {
-      const res = await authFetch(
-        `profiles/?search=${encodeURIComponent(search)}`
-      );
+      const path = isTrader
+        ? `trader/profiles/${search.trim() ? `?search=${encodeURIComponent(search.trim())}` : ""}`
+        : `profiles/?search=${encodeURIComponent(search)}`;
+      const res = await authFetch(path);
       const data = await res.json();
-      setProfiles(data.results); // Only store profiles separately
+      if (isTrader) {
+        const list = Array.isArray(data) ? data : [];
+        setProfiles(
+          list.map((p: { id: number; username?: string; first_name?: string; broker_name?: string | null; margin_equity?: number | null }) => ({
+            id: p.id,
+            broker_name: p.broker_name ?? null,
+            margin_equity: p.margin_equity ?? null,
+            user: { email: p.username || p.first_name || `#${p.id}` },
+          }))
+        );
+      } else {
+        setProfiles(data.results); // Only store profiles separately
+      }
     } catch (error) {
       console.error("Search error:", error);
     }
@@ -254,7 +276,9 @@ export default function TradeCycles({
       alert.info("Deleting!", { duration: 3000 });
 
       await authFetch(
-        `myadmin/delete-trade-cycles/${id}/${selectedCycles.join(",")}/`,
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${selectedCycles.join(",")}/`
+          : `myadmin/delete-trade-cycles/${id}/${selectedCycles.join(",")}/`,
         { method: "DELETE" }
       );
       alert.success("Deleted successfully!", { duration: 3000 });
@@ -274,7 +298,12 @@ export default function TradeCycles({
     setIsAddingCycles(true);
     try {
       alert.info("Creating trade cycles...", { duration: 3000 });
-      const res = await authFetch(`myadmin/create-trade-cycles/${id}/${selectedProfiles.join(",")}/`);
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/create/${selectedProfiles.join(",")}/`
+          : `myadmin/create-trade-cycles/${id}/${selectedProfiles.join(",")}/`,
+        isTrader ? { method: "POST" } : undefined
+      );
 
       const data = await res.json();
       console.log("Created cycles:", data);
@@ -354,9 +383,14 @@ export default function TradeCycles({
     try {
       alert.info("Validating and activating trade cycle...", { duration: 3000 });
       
-      const res = await authFetch(`myadmin/validate-and-activate-trade-cycle/${cycleId}/`, {
-        method: "POST",
-      });
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${cycleId}/validate-and-activate/`
+          : `myadmin/validate-and-activate-trade-cycle/${cycleId}/`,
+        {
+          method: "POST",
+        }
+      );
       
       const data = await res.json();
       
@@ -386,13 +420,18 @@ export default function TradeCycles({
     
     setUpdatingMaster(cycleId);
     try {
-      const res = await authFetch(`trade-cycles/${cycleId}/`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ is_master: !currentValue }),
-      });
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${cycleId}/`
+          : `trade-cycles/${cycleId}/`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ is_master: !currentValue }),
+        }
+      );
 
       if (res.ok) {
         alert.success(
@@ -424,13 +463,18 @@ export default function TradeCycles({
     setUpdatingState(cycleId);
     try {
       
-      const res = await authFetch(`trade-cycles/${cycleId}/`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ state: newState, trade_allowed: true }),
-      });
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${cycleId}/`
+          : `trade-cycles/${cycleId}/`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ state: newState, trade_allowed: true }),
+        }
+      );
 
       if (res.ok) {
         alert.success("State updated", { duration: 2000 });
@@ -463,9 +507,14 @@ export default function TradeCycles({
     const cycle = trade_cycles.find((c) => c.id === cycleId);
     if (!cycle?.profile?.id) return null;
     try {
-      const res = await authFetch(`trade-cycles/${cycleId}/match-master-positions-live/`, {
-        method: "POST",
-      });
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${cycleId}/match-master-positions-live/`
+          : `trade-cycles/${cycleId}/match-master-positions-live/`,
+        {
+          method: "POST",
+        }
+      );
       const data = await res.json();
       if (res.ok && data.status === "success") {
         setCompareResults((prev) => ({ ...prev, [cycleId]: data }));
@@ -702,11 +751,16 @@ export default function TradeCycles({
     placingMatchAllRef.current = true;
     setPlacingMatchAllCycleId(cycle.id);
     try {
-      const res = await authFetch(`trade-cycles/${cycle.id}/place-match-orders-batch/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
-      });
+      const res = await authFetch(
+        isTrader
+          ? `trader/strategies/${id}/trade-cycles/${cycle.id}/place-match-orders-batch/`
+          : `trade-cycles/${cycle.id}/place-match-orders-batch/`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items }),
+        }
+      );
       const data = await res.json();
 
       if (data.status === "skipped") {
@@ -1091,6 +1145,8 @@ export default function TradeCycles({
             tradeCycleId={selectedTradeCycleId}
             tradeCycle={selectedTradeCycle}
             onClose={handleCloseModal}
+            apiScope={apiScope}
+            strategyId={id}
           />
         </Suspense>
       )}

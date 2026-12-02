@@ -4,10 +4,17 @@ import type {
   BuilderTab,
   MarketViewOption,
   Paginated,
+  TraderAdjustment,
   TraderInvite,
+  TraderMetricSnapshot,
   TraderProfile,
+  TraderStrategyCounts,
+  TraderStrategyDetail,
+  TraderStrategyPositions,
   TraderStrategyRow,
   TraderSubscription,
+  TraderSuperGroup,
+  TraderTradeCycleRow,
 } from "@/types/trader";
 import type {
   BuilderLeg,
@@ -138,40 +145,76 @@ export async function listTraderStrategies(params?: {
   return readJson(res);
 }
 
-export async function getTraderStrategy(id: number) {
+export async function getTraderStrategyCounts(
+  ids: number[]
+): Promise<TraderStrategyCounts[]> {
+  if (!ids.length) return [];
+  const res = await authFetch(
+    `trader/strategies/counts/?strategy_ids=${encodeURIComponent(ids.join(","))}`,
+    { cache: "no-store" }
+  );
+  const data = await readJson<{ strategies?: TraderStrategyCounts[] }>(res);
+  return data.strategies ?? [];
+}
+
+export async function getTraderStrategySpots(
+  ids: number[]
+): Promise<{ strategy_id: number; spots?: Record<string, number> }[]> {
+  if (!ids.length) return [];
+  const res = await authFetch(
+    `trader/strategies/spots/?strategy_ids=${encodeURIComponent(ids.join(","))}`,
+    { cache: "no-store" }
+  );
+  const data = await readJson<{
+    strategies?: { strategy_id: number; spots?: Record<string, number> }[];
+  }>(res);
+  return data.strategies ?? [];
+}
+
+export async function getTraderStrategy(id: number): Promise<TraderStrategyDetail> {
   const res = await authFetch(`trader/strategies/${id}/`, { cache: "no-store" });
   return readJson(res);
 }
 
-export async function getTraderStrategyPositions(id: number) {
+export async function getTraderStrategyPositions(
+  id: number
+): Promise<TraderStrategyPositions> {
   const res = await authFetch(`trader/strategies/${id}/positions/`, {
     cache: "no-store",
   });
   return readJson(res);
 }
 
-export async function getTraderStrategyTradeCycles(id: number, page = 1) {
+export async function getTraderStrategyTradeCycles(id: number, page = 1, pageSize = 100) {
   const res = await authFetch(
-    `trader/strategies/${id}/trade-cycles/?page=${page}&page_size=20`,
+    `trader/strategies/${id}/trade-cycles/?page=${page}&page_size=${pageSize}`,
     { cache: "no-store" }
   );
-  return readJson(res);
+  return readJson<Paginated<TraderTradeCycleRow>>(res);
+}
+
+export async function getTraderStrategySpotSnapshots(id: number, page = 1, pageSize = 25) {
+  const res = await authFetch(
+    `trader/strategies/${id}/spot-snapshots/?page=${page}&page_size=${pageSize}`,
+    { cache: "no-store" }
+  );
+  return readJson<Paginated<import("@/types/trader").TraderSpotSnapshot>>(res);
 }
 
 export async function getTraderStrategySnapshots(id: number, page = 1) {
   const res = await authFetch(
-    `trader/strategies/${id}/metric-snapshots/?page=${page}&page_size=50`,
+    `trader/strategies/${id}/metric-snapshots/?page=${page}&page_size=20`,
     { cache: "no-store" }
   );
-  return readJson(res);
+  return readJson<Paginated<TraderMetricSnapshot>>(res);
 }
 
 export async function getTraderStrategyAdjustments(id: number, page = 1) {
   const res = await authFetch(
-    `trader/strategies/${id}/adjustments/?page=${page}&page_size=10`,
+    `trader/strategies/${id}/adjustments/?page=${page}&page_size=20`,
     { cache: "no-store" }
   );
-  return readJson(res);
+  return readJson<Paginated<TraderAdjustment>>(res);
 }
 
 export async function listTraderProfiles(): Promise<TraderProfile[]> {
@@ -241,6 +284,43 @@ export async function listClientProfilesForAttach(
     cache: "no-store",
   });
   return readJson(res);
+}
+
+export async function listTraderSuperGroups(): Promise<TraderSuperGroup[]> {
+  const res = await authFetch("trader/supergroups/", { cache: "no-store" });
+  return readJson(res);
+}
+
+export async function createTraderSuperGroup(payload: {
+  name: string;
+  description?: string;
+  profile_ids?: number[];
+}): Promise<TraderSuperGroup> {
+  const res = await authFetch("trader/supergroups/", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return readJson(res);
+}
+
+export async function updateTraderSuperGroup(
+  id: number,
+  payload: {
+    name?: string;
+    description?: string;
+    profile_ids?: number[];
+  }
+): Promise<TraderSuperGroup> {
+  const res = await authFetch(`trader/supergroups/${id}/`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+  return readJson(res);
+}
+
+export async function deleteTraderSuperGroup(id: number): Promise<void> {
+  const res = await authFetch(`trader/supergroups/${id}/`, { method: "DELETE" });
+  await readJson(res);
 }
 
 export async function traderPlaceOrder(

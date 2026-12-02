@@ -61,9 +61,11 @@ export type PlacePositionOrderPayload = {
 
 export async function placePositionOrder(
   tradeCycleId: number,
-  payload: PlacePositionOrderPayload
+  payload: PlacePositionOrderPayload,
+  pathOverride?: string
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  const res = await authFetch(`trade-cycles/${tradeCycleId}/place-position-order/`, {
+  const path = pathOverride ?? `trade-cycles/${tradeCycleId}/place-position-order/`;
+  const res = await authFetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -73,9 +75,11 @@ export async function placePositionOrder(
 }
 
 export async function exitAllPositions(
-  tradeCycleId: number
+  tradeCycleId: number,
+  pathOverride?: string
 ): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  const res = await authFetch(`trade-cycles/${tradeCycleId}/exit-all/`, {
+  const path = pathOverride ?? `trade-cycles/${tradeCycleId}/exit-all/`;
+  const res = await authFetch(path, {
     method: "POST",
   });
   const data = (await res.json()) as Record<string, unknown>;

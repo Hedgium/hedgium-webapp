@@ -5,6 +5,7 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  FolderKanban,
   Layers,
   LineChart,
   LogOut,
@@ -22,6 +23,7 @@ const items: { view: TraderView; label: string; icon: React.ReactNode }[] = [
   { view: "strategies", label: "Strategies", icon: <LineChart className="h-5 w-5" /> },
   { view: "builder", label: "Builder", icon: <Layers className="h-5 w-5" /> },
   { view: "profiles", label: "Profiles", icon: <Users className="h-5 w-5" /> },
+  { view: "supergroups", label: "Supergroups", icon: <FolderKanban className="h-5 w-5" /> },
   { view: "alerts", label: "Alerts", icon: <Bell className="h-5 w-5" /> },
 ];
 

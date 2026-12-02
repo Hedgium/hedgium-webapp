@@ -2,71 +2,152 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { Radio, RefreshCw } from "lucide-react";
+import { Check, Radio, RefreshCw, X } from "lucide-react";
 import useAlert from "@/hooks/useAlert";
-import { formatMoneyIN } from "@/utils/formatNumber";
+import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
+import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import {
   getTraderLiveMargin,
-  getTraderStrategy,
-  getTraderStrategyAdjustments,
-  getTraderStrategyPositions,
-  getTraderStrategySnapshots,
-  getTraderStrategyTradeCycles,
+  getTraderStrategyCounts,
+  getTraderStrategySpots,
   listTraderProfiles,
   listTraderStrategies,
   refreshTraderProfileMargin,
 } from "@/services/trader";
 import { useTraderStore } from "@/store/traderStore";
-import type { TraderProfile, TraderStrategyRow } from "@/types/trader";
+import type {
+  TraderProfile,
+  TraderStrategyCounts,
+  TraderStrategyRow,
+} from "@/types/trader";
+import TraderStrategyDetailModal from "./TraderStrategyDetail";
+import {
+  DEFAULT_ONE_DAY_VAR_PCT,
+  combinedAbsDelta,
+  formatDeltaBandLakhs,
+  formatSnapshotAt,
+  formatSpotByUnderlying,
+  oneDayVarFromSpan,
+  pnlColor,
+  toNum,
+} from "./strategyDisplay";
 
 const ProfileLiveTradingPanel = dynamic(
   () => import("@/components/admin/profiles/ProfileLiveTradingPanel"),
   { ssr: false, loading: () => null }
 );
 
-type DetailTab = "positions" | "cycles" | "snapshots" | "adjustments";
+const ORDER_OPTIONS = [
+  { value: "-created_at", label: "Created (newest)" },
+  { value: "created_at", label: "Created (oldest)" },
+  { value: "-pnl_total", label: "Total PnL (best first)" },
+  { value: "pnl_total", label: "Total PnL (worst first)" },
+  { value: "name", label: "Name (A–Z)" },
+  { value: "-name", label: "Name (Z–A)" },
+] as const;
+
+function builderStatusClass(status: string) {
+  if (status === "ACTIVE") return "border-success/40 bg-success/10 text-success";
+  if (status === "INACTIVE") return "border-error/40 bg-error/10 text-error";
+  if (status === "EXITED") return "border-base-content/25 bg-base-300/40 text-base-content/70";
+  if (status.startsWith("EXIT")) return "border-warning/40 bg-warning/10 text-warning";
+  return "border-base-content/25 bg-base-300/40 text-base-content/80";
+}
+
+function SpotAtCalcLines({
+  spots,
+  title,
+}: {
+  spots?: Record<string, number> | null;
+  title: string;
+}) {
+  const lines = formatSpotByUnderlying(spots);
+  if (!lines.length) return null;
+  return (
+    <span className="flex flex-col items-end" title={title}>
+      {lines.map((line) => (
+        <span
+          key={line}
+          className="whitespace-nowrap text-[10px] tabular-nums text-base-content/55"
+        >
+          {line}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export default function TraderStrategiesView() {
   const alert = useAlert();
   const { defaultProfileId, setDefaultProfileId } = useTraderStore();
   const [rows, setRows] = useState<TraderStrategyRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [orderBy, setOrderBy] = useState("-created_at");
+  const [completed, setCompleted] = useState("false");
+  const [countsByStrategy, setCountsByStrategy] = useState<
+    Record<number, TraderStrategyCounts>
+  >({});
+  const [spotsByStrategy, setSpotsByStrategy] = useState<
+    Record<number, Record<string, number>>
+  >({});
   const [profiles, setProfiles] = useState<TraderProfile[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detailTab, setDetailTab] = useState<DetailTab>("positions");
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailPayload, setDetailPayload] = useState<unknown>(null);
-  const [strategyMeta, setStrategyMeta] = useState<Record<string, unknown> | null>(null);
   const [liveOpen, setLiveOpen] = useState(false);
   const [liveMargin, setLiveMargin] = useState<Record<string, unknown> | null>(null);
   const [marginBusy, setMarginBusy] = useState(false);
 
   const activeProfile = useMemo(() => {
     if (!profiles.length) return null;
-    return (
-      profiles.find((p) => p.id === defaultProfileId) ??
-      profiles[0] ??
-      null
-    );
+    return profiles.find((p) => p.id === defaultProfileId) ?? profiles[0] ?? null;
   }, [profiles, defaultProfileId]);
 
-  const loadStrategies = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await listTraderStrategies({
-        completed: false,
-        pageSize: 100,
-        orderBy: "-created_at",
-      });
-      setRows(data.results ?? []);
-    } catch (e) {
-      alert.error(e instanceof Error ? e.message : "Failed to load strategies");
-    } finally {
-      setLoading(false);
-    }
-    // useAlert() is not referentially stable; omit from deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const STRATEGIES_POLL_MS = 25_000;
+
+  const loadStrategies = useCallback(
+    async (options?: { background?: boolean }) => {
+      const background = options?.background === true;
+      if (!background) setLoading(true);
+      try {
+        const data = await listTraderStrategies({
+          completed: completed === "" ? undefined : completed === "true",
+          pageSize: 100,
+          orderBy,
+        });
+        const results = data.results ?? [];
+        setRows(results);
+        const ids = results.map((row) => row.id);
+        const [countRows, spotRows] = await Promise.all([
+          getTraderStrategyCounts(ids).catch(() => []),
+          getTraderStrategySpots(ids).catch(() => []),
+        ]);
+        const countMap: Record<number, TraderStrategyCounts> = {};
+        for (const row of countRows) countMap[row.strategy_id] = row;
+        const spotMap: Record<number, Record<string, number>> = {};
+        for (const row of spotRows) {
+          spotMap[row.strategy_id] = row.spots && typeof row.spots === "object" ? row.spots : {};
+        }
+        setCountsByStrategy(countMap);
+        setSpotsByStrategy(spotMap);
+      } catch (e) {
+        if (!background) {
+          alert.error(e instanceof Error ? e.message : "Failed to load strategies");
+        }
+      } finally {
+        if (!background) setLoading(false);
+      }
+      // useAlert() is not referentially stable; omit from deps.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [completed, orderBy]
+  );
+
+  const filtersAreDefault = orderBy === "-created_at" && completed === "false";
+
+  useVisibilityAwareInterval(
+    () => loadStrategies({ background: true }),
+    STRATEGIES_POLL_MS,
+    { runImmediately: false, enabled: filtersAreDefault }
+  );
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -83,8 +164,11 @@ export default function TraderStrategiesView() {
 
   useEffect(() => {
     void loadStrategies();
+  }, [loadStrategies]);
+
+  useEffect(() => {
     void loadProfiles();
-  }, [loadStrategies, loadProfiles]);
+  }, [loadProfiles]);
 
   useEffect(() => {
     if (!activeProfile) {
@@ -104,44 +188,8 @@ export default function TraderStrategiesView() {
     };
   }, [activeProfile]);
 
-  const openDetail = async (id: number) => {
+  const openDetail = (id: number) => {
     setSelectedId(id);
-    setDetailTab("positions");
-    setDetailLoading(true);
-    try {
-      const [meta, positions] = await Promise.all([
-        getTraderStrategy(id),
-        getTraderStrategyPositions(id),
-      ]);
-      setStrategyMeta(meta as Record<string, unknown>);
-      setDetailPayload(positions);
-    } catch (e) {
-      alert.error(e instanceof Error ? e.message : "Failed to load strategy");
-      setSelectedId(null);
-    } finally {
-      setDetailLoading(false);
-    }
-  };
-
-  const switchTab = async (tab: DetailTab) => {
-    if (!selectedId) return;
-    setDetailTab(tab);
-    setDetailLoading(true);
-    try {
-      if (tab === "positions") {
-        setDetailPayload(await getTraderStrategyPositions(selectedId));
-      } else if (tab === "cycles") {
-        setDetailPayload(await getTraderStrategyTradeCycles(selectedId));
-      } else if (tab === "snapshots") {
-        setDetailPayload(await getTraderStrategySnapshots(selectedId));
-      } else {
-        setDetailPayload(await getTraderStrategyAdjustments(selectedId));
-      }
-    } catch (e) {
-      alert.error(e instanceof Error ? e.message : "Failed to load tab");
-    } finally {
-      setDetailLoading(false);
-    }
   };
 
   const refreshMargin = async () => {
@@ -173,70 +221,360 @@ export default function TraderStrategiesView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="w-full flex-1 overflow-y-auto p-4 lg:p-6">
-        <div className="mb-5 flex items-end justify-between gap-3">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Strategies</h1>
             <p className="mt-0.5 text-sm text-base-content/50">Running book on your desk</p>
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm btn-square"
-            onClick={() => void loadStrategies()}
-            aria-label="Refresh strategies"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={orderBy}
+              onChange={(e) => setOrderBy(e.target.value)}
+              className="select select-bordered select-sm w-auto min-w-[160px]"
+            >
+              {ORDER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={completed}
+              onChange={(e) => setCompleted(e.target.value)}
+              className="select select-bordered select-sm w-auto min-w-[130px]"
+            >
+              <option value="">All</option>
+              <option value="true">Completed</option>
+              <option value="false">Not completed</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-square"
+              onClick={() => void loadStrategies()}
+              aria-label="Refresh strategies"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
-        {loading ? (
-          <div className="flex justify-center py-16">
-            <span className="loading loading-spinner loading-md text-primary" />
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-base-300 bg-base-100 p-10 text-center text-base-content/60">
-            No running strategies yet.
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-base-300 bg-base-100">
+        <div className="overflow-hidden rounded-xl border border-base-300/50 bg-base-100">
+          <div className="overflow-x-auto">
             <table className="table table-sm">
               <thead>
-                <tr className="text-xs uppercase text-base-content/50">
-                  <th>Strategy</th>
-                  <th>PnL</th>
-                  <th>WPnL</th>
-                  <th>Spread</th>
-                  <th>Adj</th>
+                <tr className="border-b border-base-300/50">
+                  <th>ID</th>
+                  <th className="min-w-[10rem]">Name</th>
+                  <th>Status</th>
+                  <th className="text-right">Orders</th>
+                  <th className="text-right">
+                    <span className="block">Greeks</span>
+                    <span className="block text-[10px] font-normal text-base-content/50">
+                      Abs Δ / Δ band
+                    </span>
+                  </th>
+                  <th className="text-right">Total PnL</th>
+                  <th className="text-right">
+                    <span className="block">Margin</span>
+                    <span className="block text-[10px] font-normal text-base-content/50">
+                      Blocked / 1D VaR
+                    </span>
+                  </th>
+                  <th className="text-right">
+                    <span className="block">Spread</span>
+                    <span className="block text-[10px] font-normal text-base-content/50">
+                      Builder/ATM/Famous/Straddle
+                    </span>
+                  </th>
+                  <th className="text-right">WPNL &amp; Mid</th>
+                  <th>Last adjustment</th>
+                  <th>Allocated</th>
+                  <th>Created</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="cursor-pointer hover:bg-base-200/60"
-                    onClick={() => void openDetail(row.id)}
-                  >
-                    <td>
-                      <div className="font-medium">{row.name}</div>
-                      <div className="text-xs text-base-content/50">#{row.id}</div>
-                    </td>
-                    <td className="tabular-nums">
-                      {row.pnl_total != null ? formatMoneyIN(row.pnl_total) : "—"}
-                    </td>
-                    <td className="tabular-nums">
-                      {row.wpnl_total != null ? formatMoneyIN(row.wpnl_total) : "—"}
-                    </td>
-                    <td className="tabular-nums">
-                      {row.atm_spread != null ? Number(row.atm_spread).toFixed(2) : "—"}
-                    </td>
-                    <td className="tabular-nums">
-                      {row.last_version != null ? `v${row.last_version}` : "—"}
+                {loading && rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="py-16 text-center">
+                      <span className="loading loading-spinner loading-md text-primary" />
                     </td>
                   </tr>
-                ))}
+                ) : rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="py-16 text-center text-base-content/60">
+                      No strategies found.
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((strategy) => {
+                    const counts = countsByStrategy[strategy.id];
+                    const liveSpots = spotsByStrategy[strategy.id];
+                    const spotSource =
+                      liveSpots && Object.keys(liveSpots).length > 0
+                        ? liveSpots
+                        : strategy.greek_spot_by_underlying;
+                    const oneDayVar =
+                      strategy.margin_updated_at != null
+                        ? oneDayVarFromSpan(
+                            toNum(strategy.margin_span),
+                            DEFAULT_ONE_DAY_VAR_PCT
+                          )
+                        : null;
+                    const mismatchCount = strategy.position_mismatch_count ?? 0;
+                    return (
+                      <tr
+                        key={strategy.id}
+                        className="cursor-pointer border-b border-base-300/30 hover:bg-base-200/50"
+                        onClick={() => void openDetail(strategy.id)}
+                      >
+                        <td className="align-top font-mono text-sm text-base-content/70">
+                          <div className="flex flex-col items-start gap-0.5">
+                            <span className="font-medium text-primary">{strategy.id}</span>
+                            {strategy.master_role ? (
+                              <span
+                                className={`badge badge-xs badge-soft ${
+                                  strategy.master_role === "client"
+                                    ? "badge-success"
+                                    : "badge-info"
+                                }`}
+                              >
+                                {strategy.master_role === "client" ? "Client" : "Internal"}
+                              </span>
+                            ) : null}
+                            {formatSpotByUnderlying(spotSource).map((line) => (
+                              <span
+                                key={line}
+                                className="whitespace-nowrap text-[11px] tabular-nums text-base-content/65"
+                              >
+                                {line}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="align-top">
+                          <div className="font-medium text-primary">{strategy.name}</div>
+                          {!!strategy.underlying_names?.length && (
+                            <div className="text-xs text-base-content/55">
+                              {strategy.underlying_names.join(", ")}
+                            </div>
+                          )}
+                        </td>
+                        <td className="align-top">
+                          <div className="flex flex-col items-start gap-1">
+                            {strategy.builder_status ? (
+                              <span
+                                className={`inline-flex rounded-md border px-1 py-0 text-xs font-medium ${builderStatusClass(
+                                  strategy.builder_status
+                                )}`}
+                              >
+                                {strategy.builder_status}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-base-content/50">No builder</span>
+                            )}
+                            <span className="whitespace-nowrap text-[13px] tabular-nums text-base-content/70">
+                              Auto match {strategy.auto_match_count ?? 0}
+                              {strategy.auto_match_max != null
+                                ? ` / ${strategy.auto_match_max}`
+                                : ""}
+                            </span>
+                            <span className="whitespace-nowrap text-[13px] tabular-nums text-base-content/70">
+                              Auto adj {strategy.auto_approve_count ?? 0}
+                              {strategy.auto_approve_max != null
+                                ? ` / ${strategy.auto_approve_max}`
+                                : ""}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-0.5 whitespace-nowrap text-sm tabular-nums">
+                            <span
+                              className={
+                                (counts?.pending_orders_count ?? 0) > 0
+                                  ? "font-medium text-warning"
+                                  : "font-medium"
+                              }
+                            >
+                              Pending - {counts ? counts.pending_orders_count : "—"}
+                            </span>
+                            <span
+                              className={
+                                (counts?.open_orders_count ?? 0) > 0
+                                  ? "text-[13px] font-medium text-warning"
+                                  : "text-[13px] text-base-content/70"
+                              }
+                            >
+                              Open - {counts ? counts.open_orders_count : "—"}
+                            </span>
+                            {strategy.last_version != null && (
+                              <span className="inline-flex items-center gap-1 text-[13px] text-base-content/70">
+                                Last Adj
+                                {strategy.last_completed ? (
+                                  <Check className="size-3.5 text-success" />
+                                ) : (
+                                  <X className="size-3.5 text-error" />
+                                )}
+                              </span>
+                            )}
+                            {mismatchCount > 0 ? (
+                              <span className="text-[13px] font-medium text-warning">
+                                Mismatch - {mismatchCount}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-0.5 whitespace-nowrap text-sm tabular-nums">
+                            <span className={`font-medium ${pnlColor(combinedAbsDelta(strategy))}`}>
+                              {formatLakhsIN(combinedAbsDelta(strategy))}
+                            </span>
+                            <span className="text-[13px] text-base-content/70">
+                              {formatDeltaBandLakhs(
+                                strategy.delta_band_min,
+                                strategy.delta_band_max
+                              )}
+                            </span>
+                            <span className="text-[10px] text-base-content/60">
+                              {formatSnapshotAt(strategy.greek_updated_at) ?? "—"}
+                            </span>
+                            <SpotAtCalcLines
+                              spots={strategy.greek_spot_by_underlying}
+                              title="Spot when Greeks were calculated"
+                            />
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-1">
+                            <span
+                              className={`whitespace-nowrap text-sm font-semibold tabular-nums ${pnlColor(
+                                toNum(strategy.pnl_total)
+                              )}`}
+                            >
+                              {toNum(strategy.pnl_total) != null
+                                ? formatMoneyIN(toNum(strategy.pnl_total)!)
+                                : "—"}
+                            </span>
+                            <span className="text-[10px] tabular-nums text-base-content/60">
+                              {formatSnapshotAt(strategy.pnl_updated_at) ?? "—"}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span className="whitespace-nowrap text-sm font-semibold tabular-nums">
+                              {strategy.margin_updated_at != null &&
+                              toNum(strategy.margin_blocked) != null
+                                ? formatLakhsIN(toNum(strategy.margin_blocked))
+                                : "—"}
+                            </span>
+                            <span className="whitespace-nowrap text-[13px] tabular-nums text-base-content/70">
+                              {oneDayVar != null ? formatLakhsIN(oneDayVar) : "—"}
+                            </span>
+                            <span className="text-[10px] tabular-nums text-base-content/60">
+                              {formatSnapshotAt(strategy.margin_updated_at) ?? "—"}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-0.5">
+                            {(
+                              [
+                                [
+                                  ["Builder", strategy.atm_spread],
+                                  ["ATM", strategy.atm_strike_spread],
+                                ],
+                                [
+                                  ["Famous", strategy.famous_strike_spread],
+                                  ["Straddle", strategy.straddle_level],
+                                ],
+                              ] as const
+                            ).map((pair, i) => (
+                              <span
+                                key={i}
+                                className="inline-flex items-baseline justify-end gap-2.5 whitespace-nowrap"
+                              >
+                                {pair.map(([label, value]) => (
+                                  <span key={label} className="inline-flex items-baseline gap-1">
+                                    <span className="text-[10px] font-medium text-base-content/50">
+                                      {label}
+                                    </span>
+                                    <span className="text-sm font-semibold tabular-nums">
+                                      {toNum(value) != null ? `${toNum(value)!.toFixed(2)}%` : "—"}
+                                    </span>
+                                  </span>
+                                ))}
+                              </span>
+                            ))}
+                            <span className="text-[10px] tabular-nums text-base-content/60">
+                              {formatSnapshotAt(strategy.spread_updated_at) ?? "—"}
+                            </span>
+                            <SpotAtCalcLines
+                              spots={strategy.spread_spot_by_underlying}
+                              title="Spot when spread was calculated"
+                            />
+                          </div>
+                        </td>
+                        <td className="align-top text-right">
+                          <div className="flex flex-col items-end gap-1 text-sm">
+                            <span
+                              className={`font-semibold tabular-nums ${pnlColor(
+                                toNum(strategy.wpnl_total)
+                              )}`}
+                            >
+                              {toNum(strategy.wpnl_total) != null
+                                ? formatMoneyIN(toNum(strategy.wpnl_total)!)
+                                : "—"}
+                            </span>
+                            <span
+                              className={`font-semibold tabular-nums ${pnlColor(
+                                toNum(strategy.mid_wpnl_total)
+                              )}`}
+                            >
+                              {toNum(strategy.mid_wpnl_total) != null
+                                ? formatMoneyIN(toNum(strategy.mid_wpnl_total)!)
+                                : "—"}
+                            </span>
+                            <span className="text-[10px] tabular-nums text-base-content/60">
+                              {formatSnapshotAt(strategy.wpnl_updated_at) ?? "—"}
+                            </span>
+                            <SpotAtCalcLines
+                              spots={strategy.wpnl_spot_by_underlying}
+                              title="Spot when WPNL was calculated"
+                            />
+                          </div>
+                        </td>
+                        <td className="align-top">
+                          {strategy.last_version != null ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="font-medium">v{strategy.last_version}</span>
+                              <span
+                                className={`badge badge-sm ${
+                                  strategy.last_approved
+                                    ? "badge-success"
+                                    : "badge-error badge-outline"
+                                }`}
+                              >
+                                {strategy.last_approved ? "Approved" : "Pending"}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-base-content/50">—</span>
+                          )}
+                        </td>
+                        <td className="align-top tabular-nums">
+                          {counts ? counts.trade_cycle_count : "—"}
+                        </td>
+                        <td className="align-top whitespace-nowrap text-xs tabular-nums text-base-content/70">
+                          {formatSnapshotAt(strategy.created_at) ?? "—"}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
-        )}
+        </div>
       </div>
 
       <div className="shrink-0 border-t border-base-300 bg-base-100 px-4 py-3">
@@ -291,60 +629,11 @@ export default function TraderStrategiesView() {
       </div>
 
       {selectedId != null && (
-        <dialog className="modal modal-open">
-          <div className="modal-box flex h-[90vh] max-w-5xl flex-col p-0">
-            <div className="flex items-start justify-between gap-3 border-b border-base-300 px-5 py-4">
-              <div>
-                <h3 className="text-lg font-semibold">
-                  {(strategyMeta?.name as string) || `Strategy #${selectedId}`}
-                </h3>
-                <p className="text-xs text-base-content/50">#{selectedId}</p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-circle btn-ghost"
-                onClick={() => setSelectedId(null)}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="tabs tabs-bordered px-5 pt-2">
-              {(
-                [
-                  ["positions", "Positions"],
-                  ["cycles", "Trade Cycles"],
-                  ["snapshots", "Snapshots"],
-                  ["adjustments", "Adjustments"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`tab ${detailTab === id ? "tab-active" : ""}`}
-                  onClick={() => void switchTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5">
-              {detailLoading ? (
-                <div className="flex justify-center py-12">
-                  <span className="loading loading-spinner loading-md" />
-                </div>
-              ) : (
-                <pre className="overflow-x-auto rounded-xl bg-base-200 p-4 text-xs">
-                  {JSON.stringify(detailPayload, null, 2)}
-                </pre>
-              )}
-            </div>
-          </div>
-          <form method="dialog" className="modal-backdrop">
-            <button type="button" onClick={() => setSelectedId(null)}>
-              close
-            </button>
-          </form>
-        </dialog>
+        <TraderStrategyDetailModal
+          strategyId={selectedId}
+          onClose={() => setSelectedId(null)}
+          onRefresh={() => void loadStrategies()}
+        />
       )}
 
       {liveOpen && activeProfile ? (

@@ -277,7 +277,8 @@ export default function ManualAdjustmentModal({
     initialValues,
     onClose,
     onSuccess,
-}: Props) {
+    apiScope = "admin",
+}: Props & { apiScope?: "admin" | "trader" }) {
     const heading =
         initialValues?.heading ??
         ((initialValues?.legs?.length ?? 0) > 0 ? "Duplicate Adjustment" : "Add Manual Adjustment");
@@ -804,7 +805,11 @@ export default function ManualAdjustmentModal({
                 legs,
             };
 
-            const res = await authFetch(`strategies/${strategyId}/push-allocate-adjustment/`, {
+            const pushPath =
+                apiScope === "trader"
+                    ? `trader/strategies/${strategyId}/push-allocate-adjustment/`
+                    : `strategies/${strategyId}/push-allocate-adjustment/`;
+            const res = await authFetch(pushPath, {
                 method: "POST",
                 body: JSON.stringify(payload),
             });

@@ -106,6 +106,7 @@ export interface StrategyBuilder {
     strategy_template: StrategyTemplate;
     builder_legs: BuilderLeg[];
     supergroup_ids: number[];
+    trader_supergroup_ids?: number[];
     created_by_id?: number | null;
     created_by_username?: string | null;
     /** Absolute-delta band lower bound in lakhs (combined sum(net_delta×spot); null with max = disabled) */
@@ -145,6 +146,7 @@ export interface StrategyBuilderCreate {
     auto_match_allowed?: boolean;
     auto_match_max?: number | null;
     supergroup_ids?: number[];
+    trader_supergroup_ids?: number[];
     delta_band_min?: number | null;
     delta_band_max?: number | null;
     spot_dev_pct_min?: number | null;
@@ -178,6 +180,7 @@ export interface StrategyBuilderUpdate {
     auto_match_allowed?: boolean;
     auto_match_max?: number | null;
     supergroup_ids?: number[];
+    trader_supergroup_ids?: number[];
     delta_band_min?: number | null;
     delta_band_max?: number | null;
     spot_dev_pct_min?: number | null;

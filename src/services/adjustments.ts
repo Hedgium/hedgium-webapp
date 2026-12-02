@@ -85,10 +85,12 @@ export function formatBookExpiryDate(iso: string): string {
 }
 
 export async function fetchStrategyBookExpiries(
-  strategyId: number
+  strategyId: number,
+  apiScope: "admin" | "trader" = "admin"
 ): Promise<BookExpiry[]> {
+  const prefix = apiScope === "trader" ? "trader" : "myadmin";
   const res = await authFetch(
-    `myadmin/strategies/${strategyId}/adjustments/book-expiries/`
+    `${prefix}/strategies/${strategyId}/adjustments/book-expiries/`
   );
   const data = (await res.json().catch(() => ({}))) as {
     expiries?: BookExpiry[];
@@ -100,11 +102,13 @@ export async function fetchStrategyBookExpiries(
 export async function proposeStrategyAdjustment(
   strategyId: number,
   action: ProposeAdjustmentAction,
-  expiry?: string | null
+  expiry?: string | null,
+  apiScope: "admin" | "trader" = "admin"
 ): Promise<ProposeAdjustmentResult> {
+  const prefix = apiScope === "trader" ? "trader" : "myadmin";
   const payload: { action: ProposeAdjustmentAction; expiry?: string } = { action };
   if (expiry) payload.expiry = expiry;
-  const res = await authFetch(`myadmin/strategies/${strategyId}/adjustments/propose/`, {
+  const res = await authFetch(`${prefix}/strategies/${strategyId}/adjustments/propose/`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
