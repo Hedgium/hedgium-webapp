@@ -7,17 +7,24 @@ import {
   CheckCircle,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Crosshair,
+  Database,
   Layers,
   RotateCw,
+  SlidersHorizontal,
+  Wallet,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { formatDateTimeMinutes } from "@/utils/formatDate";
 import {
+  completeTraderStrategy,
   getTraderStrategy,
   getTraderStrategySpotSnapshots,
   getTraderStrategyTradeCycles,
 } from "@/services/trader";
+import useAlert from "@/hooks/useAlert";
 import type { TraderSpotSnapshot, TraderStrategyDetail } from "@/types/trader";
 import Adjustments, { type AdjustmentData } from "@/components/admin/Adjustments";
 import TradeCycles, { type TradeCycle } from "@/components/admin/TradeCycles";
@@ -27,13 +34,26 @@ import ManualAdjustmentModal, {
 } from "@/components/admin/strategy/ManualAdjustmentModal";
 import TradeCycleDetailsModal from "@/components/admin/TradeCycleDetailsModal";
 import { toNum } from "./strategyDisplay";
+import TradeCycleDetailsModalSkeleton from "@/components/skeletons/TradeCycleDetailsModalSkeleton";
 
 const StrategyMetricSnapshotsModal = dynamic(
   () => import("@/components/admin/strategy/StrategyMetricSnapshots"),
   { ssr: false }
 );
 
-type ModalTab = "positions" | "cycles" | "adjustments";
+type ModalTab = "positions" | "orders" | "stored" | "cycles" | "adjustments";
+
+const STRATEGY_TABS: {
+  id: ModalTab;
+  label: string;
+  icon: LucideIcon;
+}[] = [
+  { id: "positions", label: "Live positions", icon: Wallet },
+  { id: "orders", label: "Live orders", icon: ClipboardList },
+  { id: "stored", label: "All positions", icon: Database },
+  { id: "cycles", label: "Trade cycles", icon: Layers },
+  { id: "adjustments", label: "Adjustments", icon: SlidersHorizontal },
+];
 
 const SPOT_PAGE_SIZE = 25;
 
@@ -223,12 +243,18 @@ export default function TraderStrategyDetailModal({
   const [cycles, setCycles] = useState<TradeCycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const alert = useAlert();
   const [activeTab, setActiveTab] = useState<ModalTab>("positions");
   const [adjustmentsRefreshVersion, setAdjustmentsRefreshVersion] = useState(0);
   const [manualAdjustmentInitial, setManualAdjustmentInitial] =
     useState<ManualAdjustmentInitialValues | null>(null);
   const [showMetricSnapshots, setShowMetricSnapshots] = useState(false);
   const [showSpotSnapshots, setShowSpotSnapshots] = useState(false);
+  const [bookCounts, setBookCounts] = useState<{
+    positions: number | null;
+    orders: number | null;
+  }>({ positions: null, orders: null });
 
   const onRefreshRef = useRef(onRefresh);
   useEffect(() => {
@@ -269,8 +295,38 @@ export default function TraderStrategyDetailModal({
   );
 
   useEffect(() => {
+    setBookCounts({ positions: null, orders: null });
     void refreshAll(false, false);
   }, [refreshAll]);
+
+  async function markComplete() {
+    if (
+      !window.confirm(
+        "Mark this strategy as completed? This closes every open trade cycle on it."
+      )
+    ) {
+      return;
+    }
+    setCompleting(true);
+    try {
+      const data = await completeTraderStrategy(strategyId);
+      alert.success(data.message || "Strategy marked as completed");
+      await refreshAll(true, true);
+    } catch (err) {
+      alert.error(err instanceof Error ? err.message : "Failed to complete strategy");
+    } finally {
+      setCompleting(false);
+    }
+  }
+
+  const handleLiveCounts = useCallback(
+    (counts: { positions: number | null; orders: number | null }) => {
+      setBookCounts((prev) =>
+        prev.positions === counts.positions && prev.orders === counts.orders ? prev : counts
+      );
+    },
+    []
+  );
 
   const masterCycle = useMemo(
     () => cycles.find((c) => c.is_master) ?? null,
@@ -295,176 +351,222 @@ export default function TraderStrategyDetailModal({
       .join(" · ");
   }, [strategy?.latest_spot_snapshots]);
 
+  const cycleSection =
+    activeTab === "positions" || activeTab === "orders" || activeTab === "stored"
+      ? activeTab
+      : null;
+
+  const tabCount = (id: ModalTab): number | null => {
+    if (id === "positions") return bookCounts.positions;
+    if (id === "orders") return bookCounts.orders;
+    if (id === "stored") return masterPositionCount;
+    if (id === "cycles") return cycleCount;
+    if (id === "adjustments") return adjustmentCount;
+    return null;
+  };
+
   return (
-    <dialog className="modal modal-open">
-      <div className="modal-box flex h-[94vh] w-[calc(100vw-1rem)] max-w-none flex-col p-0 sm:w-[calc(100vw-2rem)]">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-base-300 px-5 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="shrink-0 rounded-xl bg-primary/10 p-2.5">
-              <Layers className="size-5 text-primary" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="truncate text-lg font-semibold">
-                  {strategy?.name || `Strategy #${strategyId}`}
-                </h3>
-                {strategy?.completed ? (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle className="size-3.5" />
-                    Completed
-                  </span>
-                ) : (
-                  <span className="inline-flex rounded-md bg-base-300/50 px-2 py-0.5 text-xs font-medium">
-                    Active
-                  </span>
-                )}
-              </div>
-              {strategy?.description ? (
-                <p className="mt-1 text-sm text-base-content/70">{strategy.description}</p>
+    <dialog
+      className="modal modal-open !bg-base-100"
+      aria-labelledby="trader-strategy-title"
+    >
+      <div className="modal-box !m-0 flex !h-dvh !max-h-none !w-screen !max-w-none flex-col !overflow-hidden !rounded-none !bg-base-100 !p-0 !shadow-none">
+        <header className="flex shrink-0 items-center gap-3 border-b border-base-300 bg-base-100 px-4 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h2 id="trader-strategy-title" className="truncate text-base font-semibold tracking-tight">
+                {strategy?.name || `Strategy #${strategyId}`}
+              </h2>
+              {strategy?.completed ? (
+                <span className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                  <CheckCircle className="size-3" />
+                  Completed
+                </span>
+              ) : (
+                <span className="inline-flex rounded-md border border-base-300 bg-base-200/80 px-1.5 py-0.5 text-[11px] font-medium text-base-content/70">
+                  Active
+                </span>
+              )}
+              <span className="font-mono text-[11px] text-base-content/45">#{strategyId}</span>
+              {strategy?.exchange ? (
+                <span className="text-[11px] text-base-content/55">{strategy.exchange}</span>
               ) : null}
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-content/70">
-                <span className="rounded-md bg-base-200 px-2 py-0.5 font-mono">
-                  #{strategyId}
+              {!!strategy?.underlying_names?.length && (
+                <span className="truncate text-[11px] text-base-content/55">
+                  {strategy.underlying_names.join(", ")}
                 </span>
-                {strategy?.exchange ? (
-                  <span className="rounded-md bg-base-200 px-2 py-0.5">{strategy.exchange}</span>
-                ) : null}
-                {!!strategy?.underlying_names?.length && (
-                  <span className="rounded-md bg-base-200 px-2 py-0.5">
-                    {strategy.underlying_names.join(", ")}
-                  </span>
-                )}
-                <span className="text-base-content/50">
-                  Created{" "}
-                  {strategy?.created_at ? formatDateTimeMinutes(strategy.created_at) : "—"}
-                </span>
-              </div>
+              )}
+              <span className="text-[11px] text-base-content/40">
+                {strategy?.created_at ? formatDateTimeMinutes(strategy.created_at) : ""}
+              </span>
             </div>
+            {strategy?.description ? (
+              <p className="mt-0.5 truncate text-xs text-base-content/55">{strategy.description}</p>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setShowMetricSnapshots(true)}
-              className="btn btn-outline btn-sm gap-1.5 border-base-content/20"
+              className="btn btn-ghost btn-sm gap-1.5 border border-base-300/70"
               title="Metric snapshots history"
             >
-              <Activity className="size-4" />
-              Metric snapshots
+              <Activity className="size-3.5" />
+              <span className="hidden sm:inline">Metrics</span>
             </button>
             <button
               type="button"
               onClick={() => setShowSpotSnapshots(true)}
-              className="btn btn-outline btn-sm gap-1.5 border-base-content/20"
-              title="Spot snapshot history"
+              className="btn btn-ghost btn-sm gap-1.5 border border-base-300/70"
+              title={latestSpotSummary ? `Spot snapshots · ${latestSpotSummary}` : "Spot snapshot history"}
             >
-              <Crosshair className="size-4" />
-              <span>Spot snapshots</span>
+              <Crosshair className="size-3.5" />
+              <span className="hidden sm:inline">Spot</span>
               {latestSpotSummary ? (
-                <span className="hidden text-xs font-normal tabular-nums text-base-content/70 md:inline">
-                  · {latestSpotSummary}
+                <span className="hidden max-w-56 truncate text-xs font-normal tabular-nums text-base-content/60 lg:inline">
+                  {latestSpotSummary}
                 </span>
               ) : null}
             </button>
+            {strategy && !strategy.completed ? (
+              <button
+                type="button"
+                onClick={() => void markComplete()}
+                disabled={completing}
+                className="btn btn-ghost btn-sm gap-1.5 border border-base-300/70"
+                title="Mark strategy as completed and close all trade cycles"
+              >
+                {completing ? (
+                  <span className="loading loading-spinner size-3.5" />
+                ) : (
+                  <CheckCircle className="size-3.5" />
+                )}
+                <span className="hidden sm:inline">Mark complete</span>
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => void refreshAll(true, true)}
               disabled={refreshing}
-              className="btn btn-ghost btn-sm btn-square"
+              className="btn btn-ghost btn-sm btn-square border border-base-300/70"
               title="Refresh strategy"
             >
               <RotateCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
             </button>
             <button
               type="button"
-              className="btn btn-sm btn-circle btn-ghost"
+              className="btn btn-ghost btn-sm btn-square border border-base-300/70"
               onClick={onClose}
-              aria-label="Close"
+              aria-label="Close strategy"
             >
               <X className="size-4" />
             </button>
           </div>
+        </header>
+
+        <div
+          role="tablist"
+          aria-label="Strategy sections"
+          className="flex shrink-0 gap-0 overflow-x-auto border-b border-base-300 bg-base-100 px-2"
+        >
+          {STRATEGY_TABS.map(({ id, label, icon: Icon }) => {
+            const selected = activeTab === id;
+            const count = tabCount(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`relative shrink-0 cursor-pointer px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  selected ? "text-base-content" : "text-base-content/50 hover:text-base-content/85"
+                }`}
+                onClick={() => setActiveTab(id)}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Icon className={`size-4 ${selected ? "text-primary" : ""}`} />
+                  {label}
+                  {count != null ? (
+                    <span
+                      className={`rounded-md px-1.5 py-px text-[11px] font-semibold tabular-nums ${
+                        selected ? "bg-primary/12 text-primary" : "bg-base-200 text-base-content/55"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  className={`absolute inset-x-3 bottom-0 h-0.5 rounded-full ${
+                    selected ? "bg-primary" : "bg-transparent"
+                  }`}
+                />
+              </button>
+            );
+          })}
         </div>
 
-        <div className="border-b border-base-300 bg-base-200/30 px-5 pt-2">
-          <div role="tablist" className="tabs tabs-bordered">
-            <button
-              type="button"
-              role="tab"
-              className={`tab font-medium ${activeTab === "positions" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("positions")}
-            >
-              Positions ({masterPositionCount})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={`tab font-medium ${activeTab === "cycles" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("cycles")}
-            >
-              Trade cycles ({cycleCount})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={`tab font-medium ${activeTab === "adjustments" ? "tab-active" : ""}`}
-              onClick={() => setActiveTab("adjustments")}
-            >
-              Adjustments ({adjustmentCount})
-            </button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-base-100">
           {loading ? (
-            <div className="flex justify-center py-16">
-              <span className="loading loading-spinner loading-md" />
+            <div className="p-4" aria-busy="true" aria-label="Loading strategy">
+              {activeTab === "positions" || activeTab === "stored" ? (
+                <TradeCycleDetailsModalSkeleton showTabs={false} showPnl={activeTab === "stored"} />
+              ) : (
+                <div className="space-y-3">
+                  <div className="h-8 w-48 animate-pulse rounded-md bg-base-300/70" />
+                  <div className="h-40 animate-pulse rounded-xl border border-base-300/50 bg-base-200/60" />
+                </div>
+              )}
             </div>
           ) : (
             <>
-              {activeTab === "positions" && (
-                <div>
-                  {masterCycle ? (
-                    <TradeCycleDetailsModal
-                      tradeCycleId={masterCycle.id}
-                      tradeCycle={{
-                        id: masterCycle.id,
-                        profile_id: masterCycle.profile?.id,
-                      }}
-                      onClose={() => {}}
-                      embedded={true}
-                      apiScope="trader"
-                      strategyId={strategyId}
-                    />
-                  ) : (
-                    <div className="rounded-xl border border-base-300/70 bg-base-100 p-8 text-center text-sm text-base-content/60">
-                      No master trade cycle is assigned to this strategy yet. Set a master in the Trade cycles tab to view live positions, orders, and all positions.
-                    </div>
-                  )}
+              {masterCycle ? (
+                <div className={cycleSection ? "p-4" : "hidden"} aria-hidden={!cycleSection}>
+                  <TradeCycleDetailsModal
+                    tradeCycleId={masterCycle.id}
+                    tradeCycle={{
+                      id: masterCycle.id,
+                      profile_id: masterCycle.profile?.id,
+                    }}
+                    onClose={() => {}}
+                    embedded={true}
+                    section={cycleSection ?? "positions"}
+                    apiScope="trader"
+                    strategyId={strategyId}
+                    onLiveCounts={handleLiveCounts}
+                  />
+                </div>
+              ) : cycleSection ? (
+                <div className="m-4 rounded-xl border border-dashed border-base-300/70 p-8 text-center text-sm text-base-content/60">
+                  No master trade cycle is assigned to this strategy yet. Set a master in the Trade cycles tab to view live positions, orders, and all positions.
+                </div>
+              ) : null}
+
+              {activeTab === "cycles" && (
+                <div className="p-4">
+                  <TradeCycles
+                    id={strategyId}
+                    trade_cycles={cycles}
+                    fetchTradeCycles={async () => {
+                      const list = await fetchCycles();
+                      await fetchStrategy();
+                      onRefresh?.();
+                      return list;
+                    }}
+                    multiplierAllowed={strategy?.multiplier_allowed}
+                    apiScope="trader"
+                  />
                 </div>
               )}
 
-              {activeTab === "cycles" && (
-                <TradeCycles
-                  id={strategyId}
-                  trade_cycles={cycles}
-                  fetchTradeCycles={async () => {
-                    const list = await fetchCycles();
-                    await fetchStrategy();
-                    onRefresh?.();
-                    return list;
-                  }}
-                  multiplierAllowed={strategy?.multiplier_allowed}
-                  apiScope="trader"
-                />
-              )}
-
               {activeTab === "adjustments" && (
-                <div>
+                <div className="p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-base font-semibold">
-                      Strategy adjustments ({adjustmentCount})
-                    </h4>
+                    <h3 className="text-sm font-semibold">
+                      Strategy adjustments
+                      <span className="ml-2 tabular-nums text-base-content/50">{adjustmentCount}</span>
+                    </h3>
                     <div className="flex items-center gap-1">
                       {!strategy?.completed && (
                         <AdjustmentTriggerMenu
@@ -480,7 +582,7 @@ export default function TraderStrategyDetailModal({
                         type="button"
                         onClick={() => void refreshAll(true, true)}
                         disabled={refreshing}
-                        className="btn btn-ghost btn-sm btn-square"
+                        className="btn btn-ghost btn-sm btn-square border border-base-300/70"
                         title="Refresh adjustments"
                       >
                         <RotateCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />

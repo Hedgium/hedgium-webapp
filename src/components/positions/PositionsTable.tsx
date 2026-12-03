@@ -51,6 +51,12 @@ interface PositionsTableProps {
   groupByExpiry?: boolean;
   /** Broker live rows omit PnL; stored positions keep it. */
   showPnl?: boolean;
+  /** Denser book: signed net qty, option type on the symbol. */
+  variant?: "default" | "broker";
+  emptyMessage?: string;
+  /** CE / PE filter shown beside the Instrument heading. */
+  optionSide?: "all" | "CE" | "PE";
+  onOptionSideChange?: (side: "all" | "CE" | "PE") => void;
   className?: string;
 }
 
@@ -138,8 +144,10 @@ function PositionRow({
   onAdminViewTrades,
   onAdminPositionOrder,
   onOpenDepth,
+  broker = false,
 }: {
   pos: Position;
+  broker?: boolean;
   colSpanFlags: {
     showStrike: boolean;
     showGreeks: boolean;
@@ -156,14 +164,42 @@ function PositionRow({
   const unrealisedValue = pos.unrealised_total ?? 0;
   const realisedValue = pos.realised_total ?? 0;
 
+  const optionType = (pos.option_type || "").toUpperCase();
+  const qtyClass =
+    pos.quantity > 0 ? "text-success" : pos.quantity < 0 ? "text-error" : "text-base-content/45";
+
   return (
-    <tr className="hover:bg-base-200">
-      <td className="font-semibold">{pos.instrument}</td>
+    <tr className="hover:bg-base-200/70">
+      <td className="font-semibold">
+        <span>{pos.instrument}</span>
+        {broker && (optionType === "CE" || optionType === "PE") ? (
+          <span
+            className={`ml-1.5 text-[10px] font-semibold ${
+              optionType === "CE" ? "text-info" : "text-secondary"
+            }`}
+          >
+            {optionType}
+          </span>
+        ) : null}
+      </td>
       {colSpanFlags.showStrike && (
         <td className="tabular-nums">{formatStrike(pos.strike)}</td>
       )}
-      <td>
-        {pos.quantity} ({pos.buy_quantity}/{pos.sell_quantity})
+      <td className="tabular-nums">
+        {broker ? (
+          <span className="inline-flex items-baseline gap-1.5">
+            <span className={`font-semibold ${qtyClass}`}>
+              {pos.quantity > 0 ? `+${pos.quantity}` : pos.quantity}
+            </span>
+            <span className="text-[11px] text-base-content/45">
+              {pos.buy_quantity}/{pos.sell_quantity}
+            </span>
+          </span>
+        ) : (
+          <>
+            {pos.quantity} ({pos.buy_quantity}/{pos.sell_quantity})
+          </>
+        )}
       </td>
       <td>
         {pos.average_buy_price ? formatMoneyIN(pos.average_buy_price) : "-"}
@@ -289,8 +325,13 @@ export default function PositionsTable({
   showGreeks = false,
   groupByExpiry = false,
   showPnl = true,
+  variant = "default",
+  emptyMessage = "No positions yet.",
+  optionSide,
+  onOptionSideChange,
   className = "",
 }: PositionsTableProps) {
+  const broker = variant === "broker";
   const showActions = showAdminTradesAction || showAdminExitAction;
   const [strikeSort, setStrikeSort] = useState<StrikeSort>("asc");
   const [collapsedByExpiry, setCollapsedByExpiry] = useState<Record<string, boolean>>(
@@ -320,12 +361,6 @@ export default function PositionsTable({
     (colSpanFlags.showStrike ? 1 : 0) +
     (showGreeks ? 1 : 0) +
     (showActions ? 1 : 0);
-
-  if (positions.length === 0) {
-    return (
-      <p className="text-sm text-base-content/70 text-center py-3">No positions yet.</p>
-    );
-  }
 
   const openDepth = (pos: Position) => {
     setDepthTarget({
@@ -385,6 +420,7 @@ export default function PositionsTable({
                 <PositionRow
                   key={pos.id}
                   pos={pos}
+                  broker={broker}
                   colSpanFlags={colSpanFlags}
                   onAdminViewTrades={onAdminViewTrades}
                   onAdminPositionOrder={onAdminPositionOrder}
@@ -397,6 +433,7 @@ export default function PositionsTable({
         <PositionRow
           key={pos.id}
           pos={pos}
+          broker={broker}
           colSpanFlags={colSpanFlags}
           onAdminViewTrades={onAdminViewTrades}
           onAdminPositionOrder={onAdminPositionOrder}
@@ -407,13 +444,43 @@ export default function PositionsTable({
   return (
     <>
     <div className={`overflow-x-auto ${className}`}>
-      <table className="table w-full text-sm">
+      <table className={broker ? "table table-xs w-full text-[13px]" : "table w-full text-sm"}>
         <caption className="sr-only">
           {groupByExpiry ? "Open positions grouped by expiry" : "Open positions"}
         </caption>
         <thead>
-          <tr className="text-xs text-base-content/70 uppercase">
-            <th scope="col">Instrument</th>
+          <tr className={broker ? "text-[11px] uppercase tracking-wide text-base-content/45" : "text-xs text-base-content/70 uppercase"}>
+            <th scope="col">
+              <span className="inline-flex items-center gap-2">
+                Instrument
+                {optionSide && onOptionSideChange ? (
+                  <span className="join normal-case" role="group" aria-label="Filter by option type">
+                    {(
+                      [
+                        ["all", "All"],
+                        ["CE", "CE"],
+                        ["PE", "PE"],
+                      ] as const
+                    ).map(([id, label]) => {
+                      const selected = optionSide === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`btn btn-xs join-item cursor-pointer font-semibold ${
+                            selected ? "btn-primary" : "btn-ghost border border-base-300/70"
+                          }`}
+                          aria-pressed={selected}
+                          onClick={() => onOptionSideChange(id)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </span>
+                ) : null}
+              </span>
+            </th>
             {groupByExpiry && (
               <th scope="col" aria-sort={strikeSort === "asc" ? "ascending" : "descending"}>
                 <button
@@ -436,7 +503,7 @@ export default function PositionsTable({
                 </button>
               </th>
             )}
-            <th scope="col">Qty(B/S)</th>
+            <th scope="col">{broker ? "Net qty" : "Qty(B/S)"}</th>
             <th scope="col">Buy Avg</th>
             <th scope="col">Sell Avg</th>
             <th scope="col">LTP</th>
@@ -455,7 +522,17 @@ export default function PositionsTable({
             ) : null}
           </tr>
         </thead>
-        <tbody>{rows}</tbody>
+        <tbody>
+          {positions.length === 0 ? (
+            <tr>
+              <td colSpan={columnCount} className="py-6 text-center text-sm normal-case text-base-content/60">
+                {emptyMessage}
+              </td>
+            </tr>
+          ) : (
+            rows
+          )}
+        </tbody>
       </table>
     </div>
     {depthTarget ? (

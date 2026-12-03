@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, type FormEvent } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { authFetch } from "@/utils/api";
 import type { LucideIcon } from "lucide-react";
@@ -35,6 +36,12 @@ const MarketDepthModal = dynamic(() => import("@/components/market/MarketDepthMo
 });
 
 type CycleDetailsTab = "positions" | "orders" | "stored";
+type OptionSideFilter = "all" | "CE" | "PE";
+
+function matchesOptionSide(pos: Position, side: OptionSideFilter): boolean {
+    if (side === "all") return true;
+    return (pos.option_type || "").trim().toUpperCase() === side;
+}
 
 const CYCLE_TAB_CONFIG: {
     id: CycleDetailsTab;
@@ -126,6 +133,10 @@ interface TradeCycleDetailsModalProps {
     embedded?: boolean;
     apiScope?: "admin" | "trader";
     strategyId?: number;
+    /** When set, this panel shows only that section and hides its own tab bar. */
+    section?: CycleDetailsTab;
+    /** Row counts for the live book. Null until that fetch has finished. */
+    onLiveCounts?: (counts: { positions: number | null; orders: number | null }) => void;
 }
 
 const TERMINAL_ORDER_STATUSES = new Set([
@@ -295,6 +306,42 @@ function formatTradeTime(iso: string | null): string {
     }
 }
 
+/** Broker clocks are not always ISO. Show a parsed time when we can, otherwise the raw stamp. */
+function orderTimeValue(value: string | null | undefined): number {
+    if (value == null) return 0;
+    const raw = String(value).trim();
+    if (!raw) return 0;
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function orderStatusClass(status: string): string {
+    const normalized = (status || "").toUpperCase();
+    if (normalized === "COMPLETE" || normalized === "FILLED") return "text-success";
+    if (normalized === "CANCELLED" || normalized === "CANCELED" || normalized === "REJECTED") {
+        return "text-error";
+    }
+    return "text-warning";
+}
+
+function formatOrderTimestamp(value: string | null | undefined): string {
+    if (value == null) return "—";
+    const raw = String(value).trim();
+    if (!raw) return "—";
+    const isoLike = /^\d{4}-\d{2}-\d{2}/.test(raw) || raw.includes("T");
+    if (!isoLike) return raw;
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw;
+    return date.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+    });
+}
+
 export default function TradeCycleDetailsModal({
     tradeCycleId,
     tradeCycle,
@@ -302,6 +349,8 @@ export default function TradeCycleDetailsModal({
     embedded = false,
     apiScope = "admin",
     strategyId,
+    section,
+    onLiveCounts,
 }: TradeCycleDetailsModalProps) {
     const isTraderScope = apiScope === "trader" && strategyId != null;
     const [data, setData] = useState<TradeCycleDetails | null>(null);
@@ -309,7 +358,9 @@ export default function TradeCycleDetailsModal({
     const [refreshing, setRefreshing] = useState(false);
     const [refreshingStored, setRefreshingStored] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<CycleDetailsTab>("positions");
+    const [internalTab, setInternalTab] = useState<CycleDetailsTab>("positions");
+    const activeTab = section ?? internalTab;
+    const [optionSide, setOptionSide] = useState<OptionSideFilter>("all");
 
     const [tradesPanel, setTradesPanel] = useState<{
         positionId: number;
@@ -334,6 +385,7 @@ export default function TradeCycleDetailsModal({
 
     const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
     const [loadingLiveOrders, setLoadingLiveOrders] = useState(false);
+    const [liveOrdersReady, setLiveOrdersReady] = useState(false);
     const [liveOrdersError, setLiveOrdersError] = useState<string | null>(null);
     const [selectedLiveOrder, setSelectedLiveOrder] = useState<LiveOrder | null>(null);
     const [showModifyOrderForm, setShowModifyOrderForm] = useState(false);
@@ -425,6 +477,7 @@ export default function TradeCycleDetailsModal({
             const pid = resolvedProfileId ?? tradeCycle?.profile_id ?? details?.trade_cycle?.profile_id;
             if (!pid || !details) {
                 setLiveOrders([]);
+                setLiveOrdersReady(true);
                 return;
             }
 
@@ -465,6 +518,7 @@ export default function TradeCycleDetailsModal({
                 );
             } finally {
                 setLoadingLiveOrders(false);
+                setLiveOrdersReady(true);
             }
         },
         [tradeCycle?.profile_id]
@@ -542,11 +596,10 @@ export default function TradeCycleDetailsModal({
             return;
         }
         const label = openCount === 1 ? "1 open live position" : `${openCount} open live positions`;
-        if (
-            !window.confirm(
-                `Exit ${label}? Orders are created from live positions in batches. The cycle closes when nothing is left open.`
-            )
-        ) {
+        const exitAllConfirm = isTraderScope
+            ? `Exit ${label} on every open trade cycle? Each cycle exits its own live book. A cycle closes when nothing is left open.`
+            : `Exit ${label}? Orders are created from live positions in batches. The cycle closes when nothing is left open.`;
+        if (!window.confirm(exitAllConfirm)) {
             return;
         }
 
@@ -823,12 +876,13 @@ export default function TradeCycleDetailsModal({
     }
 
     useEffect(() => {
-        setActiveTab("positions");
+        setInternalTab("positions");
         setData(null);
         setLoading(true);
         setLoadingLivePositions(true);
         setLivePositionsRaw([]);
         setLiveOrders([]);
+        setLiveOrdersReady(false);
         let cancelled = false;
         (async () => {
             const knownProfileId = tradeCycle?.profile_id;
@@ -891,17 +945,62 @@ export default function TradeCycleDetailsModal({
         () => displayPositions.filter((pos) => pos.quantity !== 0).length,
         [displayPositions]
     );
+    const filteredLivePositions = useMemo(
+        () => displayPositions.filter((pos) => matchesOptionSide(pos, optionSide)),
+        [displayPositions, optionSide]
+    );
+    const filteredStoredPositions = useMemo(
+        () => (data?.positions ?? []).filter((pos) => matchesOptionSide(pos, optionSide)),
+        [data?.positions, optionSide]
+    );
+    const optionFilterEmpty =
+        optionSide === "all" ? "No positions yet." : `No ${optionSide} positions.`;
     const openLiveOrderCount = useMemo(
         () => liveOrders.filter(isOpenLiveOrder).length,
         [liveOrders]
     );
+    const brokerBook = embedded && isTraderScope;
+    const brokerOrders = useMemo(() => {
+        if (!brokerBook) return liveOrders;
+        return [...liveOrders].sort((a, b) => {
+            const aOpen = isOpenLiveOrder(a) ? 0 : 1;
+            const bOpen = isOpenLiveOrder(b) ? 0 : 1;
+            if (aOpen !== bOpen) return aOpen - bOpen;
+            return orderTimeValue(b.order_timestamp) - orderTimeValue(a.order_timestamp);
+        });
+    }, [brokerBook, liveOrders]);
+    const onLiveCountsRef = useRef(onLiveCounts);
+    onLiveCountsRef.current = onLiveCounts;
+    useEffect(() => {
+        if (!embedded) return;
+        onLiveCountsRef.current?.({
+            positions: loading || loadingLivePositions ? null : displayPositions.length,
+            orders: loading || !liveOrdersReady ? null : liveOrders.length,
+        });
+    }, [
+        embedded,
+        loading,
+        loadingLivePositions,
+        liveOrdersReady,
+        displayPositions.length,
+        liveOrders.length,
+    ]);
 
     return (
+        <>
+        {!embedded ? (
+            <button
+                type="button"
+                className="fixed inset-0 z-[1100] bg-black/40"
+                aria-label="Close trade cycle"
+                onClick={onClose}
+            />
+        ) : null}
         <div
             className={
                 embedded
                     ? "flex min-h-0 flex-col bg-base-100"
-                    : "fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl"
+                    : "fixed left-1/2 top-1/2 z-[1101] flex max-h-[88vh] w-11/12 max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
             }
             role={embedded ? undefined : "dialog"}
             aria-modal={embedded ? undefined : "true"}
@@ -947,7 +1046,9 @@ export default function TradeCycleDetailsModal({
             )}
 
             <div className={embedded ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto p-4"}>
-                {loading && !data && <TradeCycleDetailsModalSkeleton />}
+                {loading && !data && (
+                    <TradeCycleDetailsModalSkeleton showTabs={section == null} showPnl={false} />
+                )}
 
                 {error && (
                     <div className="alert alert-error mb-4">
@@ -957,6 +1058,7 @@ export default function TradeCycleDetailsModal({
 
                 {!loading && data && (
                     <>
+                        {section == null ? (
                         <div className="mb-4">
                             <div
                                 role="tablist"
@@ -981,7 +1083,7 @@ export default function TradeCycleDetailsModal({
                                             aria-selected={isActive}
                                             aria-controls={`cycle-panel-${id}`}
                                             id={`cycle-tab-${id}`}
-                                            onClick={() => setActiveTab(id)}
+                                            onClick={() => setInternalTab(id)}
                                             className={`flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-base-200 sm:flex-row sm:gap-1.5 sm:px-2 ${
                                                 isActive
                                                     ? "bg-base-100 text-base-content ring-1 ring-base-300/60"
@@ -1013,22 +1115,36 @@ export default function TradeCycleDetailsModal({
                                 })}
                             </div>
                         </div>
+                        ) : null}
 
                         <div
                             role="tabpanel"
                             id={`cycle-panel-${activeTab}`}
-                            aria-labelledby={`cycle-tab-${activeTab}`}
+                            aria-labelledby={section == null ? `cycle-tab-${activeTab}` : undefined}
                         >
                             {activeTab === "positions" && (
                                 <div>
-                                    <div className="mb-3 flex items-center justify-end gap-2">
-                                        <span className="badge badge-outline badge-sm">
-                                            {displayPositions.length}{" "}
-                                            {displayPositions.length === 1 ? "position" : "positions"}
-                                        </span>
+                                    <div className={`flex items-center gap-2 ${brokerBook ? "mb-2 justify-between border-b border-base-300/70 pb-2" : "mb-3 justify-end"}`}>
+                                        {brokerBook ? (
+                                            <p className="text-xs text-base-content/55">
+                                                <span className="font-semibold tabular-nums text-base-content">
+                                                    {openLivePositionCount}
+                                                </span>{" "}
+                                                open
+                                                <span className="px-1.5 text-base-content/30">·</span>
+                                                <span className="tabular-nums">{displayPositions.length}</span>{" "}
+                                                {displayPositions.length === 1 ? "row" : "rows"}
+                                            </p>
+                                        ) : (
+                                            <span className="badge badge-outline badge-sm">
+                                                {displayPositions.length}{" "}
+                                                {displayPositions.length === 1 ? "position" : "positions"}
+                                            </span>
+                                        )}
+                                        <div className="flex items-center gap-1">
                                         <button
                                             type="button"
-                                            className="btn btn-sm btn-outline btn-error"
+                                            className={brokerBook ? "btn btn-sm btn-ghost border border-error/40 text-error" : "btn btn-sm btn-outline btn-error"}
                                             title="Exit live positions in waves, then close the cycle when flat"
                                             disabled={
                                                 exitingAll ||
@@ -1048,7 +1164,7 @@ export default function TradeCycleDetailsModal({
                                             disabled={
                                                 refreshing || loadingLivePositions || !profileId
                                             }
-                                            className="btn btn-sm btn-ghost"
+                                            className={brokerBook ? "btn btn-sm btn-ghost btn-square border border-base-300/70" : "btn btn-sm btn-ghost"}
                                             title="Refresh live positions"
                                             type="button"
                                         >
@@ -1061,6 +1177,7 @@ export default function TradeCycleDetailsModal({
                                                 }
                                             />
                                         </button>
+                                        </div>
                                     </div>
 
                                     {livePositionsError ? (
@@ -1070,13 +1187,15 @@ export default function TradeCycleDetailsModal({
                                     ) : null}
 
                                     {loadingLivePositions && displayPositions.length === 0 ? (
-                                        <div className="flex justify-center py-8">
-                                            <span className="loading loading-spinner loading-md" />
-                                        </div>
+                                        <TradeCycleDetailsModalSkeleton rowsOnly showPnl={false} />
                                     ) : (
-                                        <div className="mb-4 rounded-lg border border-base-300">
+                                        <div className={brokerBook ? "overflow-hidden border border-base-300/80" : "mb-4 rounded-lg border border-base-300"}>
                                             <PositionsTable
-                                                positions={displayPositions}
+                                                positions={filteredLivePositions}
+                                                emptyMessage={optionFilterEmpty}
+                                                optionSide={optionSide}
+                                                onOptionSideChange={setOptionSide}
+                                                variant={brokerBook ? "broker" : "default"}
                                                 showAdminTradesAction={true}
                                                 showAdminExitAction={true}
                                                 showGreeks={true}
@@ -1092,15 +1211,26 @@ export default function TradeCycleDetailsModal({
 
                             {activeTab === "orders" && (
                                 <div>
-                                    <div className="mb-3 flex items-center justify-end gap-2">
-                                        <span className="badge badge-outline badge-sm">
-                                            {openLiveOrderCount} open / {liveOrders.length} total
-                                        </span>
+                                    <div className={`flex items-center gap-2 ${brokerBook ? "mb-2 justify-between border-b border-base-300/70 pb-2" : "mb-3 justify-end"}`}>
+                                        {brokerBook ? (
+                                            <p className="text-xs text-base-content/55">
+                                                <span className="font-semibold tabular-nums text-base-content">
+                                                    {openLiveOrderCount}
+                                                </span>{" "}
+                                                open
+                                                <span className="px-1.5 text-base-content/30">·</span>
+                                                <span className="tabular-nums">{liveOrders.length}</span> total
+                                            </p>
+                                        ) : (
+                                            <span className="badge badge-outline badge-sm">
+                                                {openLiveOrderCount} open / {liveOrders.length} total
+                                            </span>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => void fetchLiveOrders(data, profileId)}
                                             disabled={loadingLiveOrders || !profileId}
-                                            className="btn btn-sm btn-ghost"
+                                            className={brokerBook ? "btn btn-sm btn-ghost btn-square border border-base-300/70" : "btn btn-sm btn-ghost"}
                                             title="Refresh live orders"
                                         >
                                             <RefreshCw
@@ -1124,12 +1254,118 @@ export default function TradeCycleDetailsModal({
                                         <p className="py-6 text-center text-sm text-base-content/60">
                                             No live orders for this cycle.
                                         </p>
+                                    ) : brokerBook ? (
+                                        <div className="overflow-x-auto border border-base-300/80">
+                                            <table className="table table-xs w-full text-[13px]">
+                                                <thead>
+                                                    <tr className="text-[11px] uppercase tracking-wide text-base-content/45">
+                                                        <th className="whitespace-nowrap">Time</th>
+                                                        <th>Instrument</th>
+                                                        <th>Side</th>
+                                                        <th>Type</th>
+                                                        <th className="text-right">Qty</th>
+                                                        <th className="text-right">Price</th>
+                                                        <th className="text-right">Filled</th>
+                                                        <th className="text-right">Pending</th>
+                                                        <th>Status</th>
+                                                        <th>Actions</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {brokerOrders.map((order) => {
+                                                        const open = isOpenLiveOrder(order);
+                                                        const buy = order.transaction_type === "BUY";
+                                                        return (
+                                                            <tr key={order.order_id} className={open ? "" : "text-base-content/60"}>
+                                                                <td
+                                                                    className="whitespace-nowrap tabular-nums text-base-content/70"
+                                                                    title={order.order_timestamp || undefined}
+                                                                >
+                                                                    {formatOrderTimestamp(order.order_timestamp)}
+                                                                </td>
+                                                                <td>
+                                                                    <div className="font-semibold text-base-content">{order.tradingsymbol}</div>
+                                                                    <div className="font-mono text-[10px] text-base-content/40">{order.order_id}</div>
+                                                                </td>
+                                                                <td>
+                                                                    <span
+                                                                        className={`inline-flex min-w-10 justify-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                                                            buy ? "bg-success/15 text-success" : "bg-error/15 text-error"
+                                                                        }`}
+                                                                    >
+                                                                        {buy ? "BUY" : "SELL"}
+                                                                    </span>
+                                                                </td>
+                                                                <td>
+                                                                    <div>{order.order_type}</div>
+                                                                    {order.product ? (
+                                                                        <div className="text-[10px] uppercase tracking-wide text-base-content/40">
+                                                                            {order.product}
+                                                                        </div>
+                                                                    ) : null}
+                                                                </td>
+                                                                <td className="text-right tabular-nums">{order.quantity}</td>
+                                                                <td className="text-right tabular-nums">
+                                                                    <div>{formatMoneyIN(order.price)}</div>
+                                                                    {order.average_price ? (
+                                                                        <div className="text-[10px] text-base-content/45">
+                                                                            Avg {formatMoneyIN(order.average_price)}
+                                                                        </div>
+                                                                    ) : null}
+                                                                </td>
+                                                                <td className="text-right tabular-nums">{order.filled_quantity}</td>
+                                                                <td className="text-right tabular-nums">{order.pending_quantity}</td>
+                                                                <td className={`text-xs font-semibold ${orderStatusClass(order.status)}`}>
+                                                                    {order.status}
+                                                                </td>
+                                                                <td>
+                                                                    {open ? (
+                                                                        <div className="flex gap-1">
+                                                                            <button
+                                                                                type="button"
+                                                                                className="btn btn-ghost btn-xs"
+                                                                                title="See depth"
+                                                                                aria-label={`See depth for ${order.tradingsymbol}`}
+                                                                                onClick={() =>
+                                                                                    openDepth(order.tradingsymbol, order.exchange)
+                                                                                }
+                                                                            >
+                                                                                <BarChart3 size={14} />
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                className="btn btn-ghost btn-xs"
+                                                                                title="Modify order"
+                                                                                onClick={() => openModifyForm(order)}
+                                                                            >
+                                                                                <Edit2 size={14} />
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                className="btn btn-ghost btn-xs text-error"
+                                                                                title="Cancel order"
+                                                                                onClick={() => void handleCancelOrder(order.order_id)}
+                                                                            >
+                                                                                <X size={14} />
+                                                                            </button>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <span className="text-xs text-base-content/40">—</span>
+                                                                    )}
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     ) : (
                                         <div className="overflow-x-auto rounded-lg border border-base-300">
                                             <table className="table table-zebra w-full text-sm">
                                                 <thead>
                                                     <tr className="text-xs uppercase text-base-content/60">
                                                         <th>Order ID</th>
+                                                        <th className="whitespace-nowrap">Time</th>
                                                         <th>Instrument</th>
                                                         <th>Type</th>
                                                         <th>Side</th>
@@ -1148,6 +1384,12 @@ export default function TradeCycleDetailsModal({
                                                             <tr key={order.order_id}>
                                                                 <td className="font-mono text-xs">
                                                                     {order.order_id}
+                                                                </td>
+                                                                <td
+                                                                    className="whitespace-nowrap text-xs tabular-nums text-base-content/70"
+                                                                    title={order.order_timestamp || undefined}
+                                                                >
+                                                                    {formatOrderTimestamp(order.order_timestamp)}
                                                                 </td>
                                                                 <td className="font-medium">
                                                                     {order.tradingsymbol}
@@ -1269,14 +1511,18 @@ export default function TradeCycleDetailsModal({
                                     </div>
 
                                     <PositionsSummary
-                                        positions={data.positions}
-                                        totals={data.totals || null}
+                                        positions={filteredStoredPositions}
+                                        totals={optionSide === "all" ? data.totals || null : null}
                                         className="mb-4"
                                     />
 
-                                    <div className="mb-4 rounded-lg border border-base-300">
+                                    <div className={brokerBook ? "mb-4 overflow-hidden border border-base-300/80" : "mb-4 rounded-lg border border-base-300"}>
                                         <PositionsTable
-                                            positions={data.positions}
+                                            positions={filteredStoredPositions}
+                                            emptyMessage={optionFilterEmpty}
+                                            optionSide={optionSide}
+                                            onOptionSideChange={setOptionSide}
+                                            variant={brokerBook ? "broker" : "default"}
                                             showAdminTradesAction={true}
                                             showAdminExitAction={true}
                                             showGreeks={true}
@@ -1297,17 +1543,32 @@ export default function TradeCycleDetailsModal({
                 )}
             </div>
 
-            <footer className="flex shrink-0 justify-end border-t border-base-300 px-4 py-3">
-                <button type="button" onClick={onClose} className="btn">
-                    Close
-                </button>
-            </footer>
+            {!embedded ? (
+                <footer className="flex shrink-0 justify-end border-t border-base-300 px-4 py-3">
+                    <button type="button" onClick={onClose} className="btn">
+                        Close
+                    </button>
+                </footer>
+            ) : null}
 
-            {tradesPanel ? (
-                <div className="absolute inset-0 z-20 flex flex-col bg-base-100">
+            {tradesPanel
+                ? createPortal(
+                <>
+                <button
+                    type="button"
+                    className="fixed inset-0 z-[1200] bg-black/40"
+                    aria-label="Close trades"
+                    onClick={closeTradesPanel}
+                />
+                <div
+                    className="fixed left-1/2 top-1/2 z-[1201] flex max-h-[88vh] w-11/12 max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="position-trades-title"
+                >
                     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-base-300 px-4 py-3">
                         <div className="min-w-0">
-                            <h4 className="truncate font-semibold">Trades for position</h4>
+                            <h4 id="position-trades-title" className="truncate font-semibold">Trades for position</h4>
                             <p className="truncate text-sm text-base-content/70">{tradesPanel.instrument}</p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1402,7 +1663,10 @@ export default function TradeCycleDetailsModal({
                         </div>
                     ) : null}
                 </div>
-            ) : null}
+                </>,
+                document.body
+                )
+                : null}
 
             {showDepthModal && (
                 <MarketDepthModal
@@ -1551,6 +1815,9 @@ export default function TradeCycleDetailsModal({
 
                             <p className="mb-4 text-xs text-base-content/60">
                                 LIMIT at best bid/offer. Open orders follow the standard modify-price loop until filled.
+                                {isTraderScope
+                                    ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
+                                    : ""}
                             </p>
 
                             <div className="modal-action">
@@ -1593,5 +1860,6 @@ export default function TradeCycleDetailsModal({
                 </div>
             )}
         </div>
+        </>
     );
 }
