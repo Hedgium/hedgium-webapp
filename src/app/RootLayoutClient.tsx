@@ -6,7 +6,7 @@ import AuthProvider from '@/providers/AuthProvider';
 import AlertsContainer from '@/components/AlertsContainer';
 import AuthInitializingProvider from '@/components/AuthInitializing';
 import { getSafeNext, isLoginRootPath, isPublicPath } from '@/lib/publicRoutes';
-import { isOnboardingIncomplete, ONBOARDING_PATH } from '@/lib/onboardingSteps';
+import { isOnboardingIncomplete, ONBOARDING_PATH, skipsForcedOnboarding } from '@/lib/onboardingSteps';
 import { useEffect } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'nextjs-toploader/app';
@@ -60,7 +60,11 @@ export default function RootLayoutClient({
         pathname === '/trader' || Boolean(pathname?.startsWith('/trader/'));
       const isTraderRole = user?.role === 'trader';
 
-      if (user?.kyc_skipped) {
+      if (skipsForcedOnboarding(user)) {
+        if (!isTraderRole && pathname?.startsWith('/onboarding')) {
+          router.push('/home');
+        }
+      } else if (user?.kyc_skipped) {
         const legalPending = user.onboarding?.pending?.some((p) =>
           ["email_verified", "terms", "fees", "mandate"].includes(p)
         );
@@ -87,7 +91,7 @@ export default function RootLayoutClient({
         return;
       }
 
-      if (isOnboardingIncomplete(user)) {
+      if (!skipsForcedOnboarding(user) && isOnboardingIncomplete(user)) {
         if (pathname !== ONBOARDING_PATH) {
           router.push(ONBOARDING_PATH);
         }
