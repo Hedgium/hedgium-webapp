@@ -62,6 +62,7 @@ interface TradeCycleDetails {
         exchange?: string | null;
         broker_name?: string | null;
         name: string;
+        is_master?: boolean;
         state: string;
         sub_state: string;
         description: string | null;
@@ -1816,7 +1817,9 @@ export default function TradeCycleDetailsModal({
                             <p className="mb-4 text-xs text-base-content/60">
                                 LIMIT at best bid/offer. Open orders follow the standard modify-price loop until filled.
                                 {isTraderScope
-                                    ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
+                                    ? data?.trade_cycle.is_master
+                                        ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
+                                        : " This order is placed on this profile only."
                                     : ""}
                             </p>
 

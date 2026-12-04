@@ -170,8 +170,8 @@ interface BuilderFormProps {
     initialData?: StrategyBuilder;
     onSubmit: (data: StrategyBuilderCreate | StrategyBuilderUpdate) => void | Promise<void>;
     onCancel: () => void;
-    /** Client variant hides staff-only fields (supergroups, status select, dividends). */
-    variant?: "admin" | "client";
+    /** Client hides staff fields and locks status. Trader hides staff fields and keeps status. */
+    variant?: "admin" | "client" | "trader";
 }
 
 export default function BuilderForm({
@@ -181,6 +181,7 @@ export default function BuilderForm({
     variant = "admin",
 }: BuilderFormProps) {
     const isClient = variant === "client";
+    const hideStaffFields = variant === "client" || variant === "trader";
     const [formData, setFormData] = useState<Partial<StrategyBuilderCreate>>({
         name: '',
         exchange: 'NFO',
@@ -385,7 +386,7 @@ export default function BuilderForm({
     }, [strategyTemplates, initialData]);
 
     useEffect(() => {
-        if (isClient) return;
+        if (hideStaffFields) return;
         const fetchSupergroups = async () => {
             setLoadingSupergroups(true);
             try {
@@ -403,7 +404,7 @@ export default function BuilderForm({
             }
         };
         fetchSupergroups();
-    }, [isClient]);
+    }, [hideStaffFields]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
         const { name, value, type } = e.target;
@@ -796,6 +797,8 @@ export default function BuilderForm({
             if (isClient) {
                 payload.status = "SAAS_CHECKING";
                 payload.supergroup_ids = [];
+            } else if (hideStaffFields) {
+                delete payload.supergroup_ids;
             }
             const legPreset = buildLegPresetPayload();
             if (!initialData && legPreset) {
@@ -1439,7 +1442,7 @@ export default function BuilderForm({
                     </label>
                 </div>
 
-                {!isClient && (
+                {!hideStaffFields && (
                 <div className="form-control md:col-span-2">
                     <label className="label py-0"><span className="label-text text-sm font-medium text-base-content/80 mb-1.5">Supergroups</span></label>
                     <div className="w-full h-28 overflow-y-auto rounded-btn border border-base-300 bg-base-100 p-2 space-y-1">
@@ -1541,7 +1544,7 @@ export default function BuilderForm({
                     </label>
                 </div>
 
-                {initialData && !isClient ? (
+                {initialData && !hideStaffFields ? (
                     <UnderlyingDividendSection
                         symbols={(initialData.builder_legs || []).map((leg) => leg.symbol)}
                     />

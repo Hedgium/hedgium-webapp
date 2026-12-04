@@ -7,6 +7,7 @@ import type {
   TraderAdjustment,
   TraderInvite,
   TraderMetricSnapshot,
+  TraderPremiumNotional,
   TraderProfile,
   TraderStrategyCounts,
   TraderStrategyDetail,
@@ -154,6 +155,18 @@ export async function getTraderStrategyCounts(
     { cache: "no-store" }
   );
   const data = await readJson<{ strategies?: TraderStrategyCounts[] }>(res);
+  return data.strategies ?? [];
+}
+
+export async function getTraderPremiumNotional(
+  ids: number[]
+): Promise<TraderPremiumNotional[]> {
+  if (!ids.length) return [];
+  const res = await authFetch(
+    `trader/strategies/premium-notional/?strategy_ids=${encodeURIComponent(ids.join(","))}`,
+    { cache: "no-store" }
+  );
+  const data = await readJson<{ strategies?: TraderPremiumNotional[] }>(res);
   return data.strategies ?? [];
 }
 

@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
-import { Check, Radio, RefreshCw, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { CandlestickChart, Check, Edit2, Info, LineChart, Radio, RefreshCw, X } from "lucide-react";
 import useAlert from "@/hooks/useAlert";
 import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
+import { authFetch } from "@/utils/api";
+import { waitForCeleryTaskComplete } from "@/utils/celeryTask";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import {
   getTraderLiveMargin,
+  getTraderPremiumNotional,
   getTraderStrategyCounts,
   getTraderStrategySpots,
   listTraderProfiles,
@@ -16,6 +20,7 @@ import {
 } from "@/services/trader";
 import { useTraderStore } from "@/store/traderStore";
 import type {
+  TraderPremiumNotional,
   TraderProfile,
   TraderStrategyCounts,
   TraderStrategyRow,
@@ -31,11 +36,115 @@ import {
   pnlColor,
   toNum,
 } from "./strategyDisplay";
+import {
+  AbsoluteDeltaInfo,
+  MarginUtilisedInfo,
+  PremiumNotionalInfo,
+} from "./strategy/StrategyMetricPopovers";
+import OverallPnlSummary from "./strategy/OverallPnlSummary";
 
 const ProfileLiveTradingPanel = dynamic(
-  () => import("@/components/admin/profiles/ProfileLiveTradingPanel"),
+  () => import("@/components/trader/profiles/ProfileLiveTradingPanel"),
   { ssr: false, loading: () => null }
 );
+
+const StrategyBuilderEditModal = dynamic(
+  () => import("@/components/trader/strategy/StrategyBuilderEditModal"),
+  { ssr: false }
+);
+
+const BuilderSpreadChartsModal = dynamic(
+  () => import("@/components/trader/strategy/BuilderSpreadChartsModal"),
+  { ssr: false, loading: () => null }
+);
+
+const StrategyUnderlyingPriceModal = dynamic(
+  () => import("@/components/trader/strategy/StrategyUnderlyingPriceModal"),
+  { ssr: false, loading: () => null }
+);
+
+function MismatchInfo({
+  details,
+  checkedAt,
+  onOpenCycle,
+}: {
+  details: NonNullable<TraderStrategyRow["position_mismatch_details"]>;
+  checkedAt?: string | null;
+  onOpenCycle: (tradeCycleId: number) => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  const toggle = (event: MouseEvent) => {
+    event.stopPropagation();
+    const el = btnRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const width = 320;
+    const left = Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8);
+    setPos({ top: r.bottom + 4, left });
+    setOpen((prev) => !prev);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className="btn btn-ghost btn-xs btn-square text-warning"
+        aria-label="Position mismatches versus master"
+        title="Follower cycles that did not match the master on the last auto-match check"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <Info className="size-3.5" />
+      </button>
+      {open &&
+        pos &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-[99]" onClick={() => setOpen(false)} />
+            <div
+              className="fixed z-[100] w-80 rounded-lg border border-base-300 bg-base-100 p-2 text-left shadow-xl"
+              style={{ top: pos.top, left: pos.left }}
+              role="dialog"
+              aria-label="Position mismatches"
+            >
+              <div className="mb-1.5 text-[10px] font-medium text-base-content/60">
+                Vs master
+                {checkedAt ? ` · ${formatSnapshotAt(checkedAt)}` : ""}
+              </div>
+              <ul className="flex flex-col gap-1">
+                {details.map((row) => (
+                  <li key={row.trade_cycle_id}>
+                    <button
+                      type="button"
+                      className="block w-full rounded-md px-1 py-0.5 text-left text-[11px] leading-tight hover:bg-base-200"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setOpen(false);
+                        onOpenCycle(row.trade_cycle_id);
+                      }}
+                    >
+                      <span className="font-medium text-base-content/90">
+                        {row.client_name || "Cycle"} #{row.trade_cycle_id}
+                      </span>
+                      <span className="mt-0.5 block tabular-nums text-base-content/60">
+                        missing {row.missing ?? 0} · extra {row.extra ?? 0} · buy{" "}
+                        {row.buy_mismatch ?? 0} · sell {row.sell_mismatch ?? 0}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>,
+          document.body
+        )}
+    </>
+  );
+}
 
 const ORDER_OPTIONS = [
   { value: "-created_at", label: "Created (newest)" },
@@ -90,8 +199,22 @@ export default function TraderStrategiesView() {
   const [spotsByStrategy, setSpotsByStrategy] = useState<
     Record<number, Record<string, number>>
   >({});
+  const [premiumByStrategy, setPremiumByStrategy] = useState<
+    Record<number, TraderPremiumNotional>
+  >({});
+  const [loadingPremium, setLoadingPremium] = useState(false);
   const [profiles, setProfiles] = useState<TraderProfile[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [editingBuilderId, setEditingBuilderId] = useState<number | null>(null);
+  const [spreadCharts, setSpreadCharts] = useState<{ builderId: number; name: string } | null>(
+    null
+  );
+  const [underlyingPrice, setUnderlyingPrice] = useState<{
+    strategyId: number;
+    name: string;
+  } | null>(null);
+  const [refreshingStrategyId, setRefreshingStrategyId] = useState<number | null>(null);
+  const [pnlRefreshKey, setPnlRefreshKey] = useState(0);
   const [liveOpen, setLiveOpen] = useState(false);
   const [liveMargin, setLiveMargin] = useState<Record<string, unknown> | null>(null);
   const [marginBusy, setMarginBusy] = useState(false);
@@ -116,9 +239,11 @@ export default function TraderStrategiesView() {
         const results = data.results ?? [];
         setRows(results);
         const ids = results.map((row) => row.id);
-        const [countRows, spotRows] = await Promise.all([
+        setLoadingPremium(true);
+        const [countRows, spotRows, premiumRows] = await Promise.all([
           getTraderStrategyCounts(ids).catch(() => []),
           getTraderStrategySpots(ids).catch(() => []),
+          getTraderPremiumNotional(ids).catch(() => []),
         ]);
         const countMap: Record<number, TraderStrategyCounts> = {};
         for (const row of countRows) countMap[row.strategy_id] = row;
@@ -128,16 +253,21 @@ export default function TraderStrategiesView() {
         }
         setCountsByStrategy(countMap);
         setSpotsByStrategy(spotMap);
+        const premiumMap: Record<number, TraderPremiumNotional> = {};
+        for (const row of premiumRows) premiumMap[row.strategy_id] = row;
+        setPremiumByStrategy(premiumMap);
+        setPnlRefreshKey((key) => key + 1);
       } catch (e) {
         if (!background) {
           alert.error(e instanceof Error ? e.message : "Failed to load strategies");
         }
       } finally {
+        setLoadingPremium(false);
         if (!background) setLoading(false);
       }
-      // useAlert() is not referentially stable; omit from deps.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     },
+    // useAlert() is not referentially stable; omit from deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [completed, orderBy]
   );
 
@@ -192,6 +322,52 @@ export default function TraderStrategiesView() {
     setSelectedId(id);
   };
 
+  const runRefreshStrategyMetrics = useCallback(
+    async (strategyId: number) => {
+      if (refreshingStrategyId != null) return;
+      setRefreshingStrategyId(strategyId);
+      alert.info(`Refreshing metrics for strategy ${strategyId}…`);
+      try {
+        const response = await authFetch(
+          `trader/strategies/${strategyId}/refresh-metrics/`,
+          { method: "POST" }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          alert.error(
+            typeof data.message === "string"
+              ? data.message
+              : typeof data.detail === "string"
+                ? data.detail
+                : "Failed to queue strategy metrics refresh"
+          );
+          return;
+        }
+        const taskId = data.task_id as string | undefined;
+        if (!taskId) {
+          alert.error("Could not queue strategy metrics refresh (missing task id)");
+          return;
+        }
+        const status = await waitForCeleryTaskComplete(taskId);
+        if (status === "SUCCESS") {
+          alert.success(`Strategy ${strategyId} metrics refreshed`);
+        } else {
+          alert.error(`Strategy metrics refresh finished with status ${status}`);
+        }
+        await loadStrategies({ background: true });
+      } catch (e) {
+        console.error(e);
+        alert.error(
+          e instanceof Error ? e.message : "Failed to run or wait for strategy metrics refresh"
+        );
+        await loadStrategies({ background: true });
+      } finally {
+        setRefreshingStrategyId(null);
+      }
+    },
+    [alert, loadStrategies, refreshingStrategyId]
+  );
+
   const refreshMargin = async () => {
     if (!activeProfile) return;
     setMarginBusy(true);
@@ -221,11 +397,8 @@ export default function TraderStrategiesView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="w-full flex-1 overflow-y-auto p-4 lg:p-6">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Strategies</h1>
-            <p className="mt-0.5 text-sm text-base-content/50">Running book on your desk</p>
-          </div>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <OverallPnlSummary completed={completed} refreshKey={pnlRefreshKey} />
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={orderBy}
@@ -349,15 +522,103 @@ export default function TraderStrategiesView() {
                                 {line}
                               </span>
                             ))}
+                            <div className="flex items-center">
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs btn-square relative z-10 shrink-0"
+                                disabled={refreshingStrategyId != null || loading}
+                                title="Refresh PnL, WPNL, spread, and margin for this strategy"
+                                aria-label={`Refresh metrics for ${strategy.name}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void runRefreshStrategyMetrics(strategy.id);
+                                }}
+                              >
+                                <RefreshCw
+                                  className={`size-3.5 ${
+                                    refreshingStrategyId === strategy.id ? "animate-spin" : ""
+                                  }`}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs btn-square relative z-10 shrink-0"
+                                disabled={!strategy.builder_id}
+                                title={strategy.builder_id ? "Spread charts" : "No linked builder"}
+                                aria-label={
+                                  strategy.builder_id
+                                    ? `Spread charts for ${strategy.name}`
+                                    : "No linked builder"
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (strategy.builder_id) {
+                                    setSpreadCharts({
+                                      builderId: strategy.builder_id,
+                                      name: strategy.name,
+                                    });
+                                  }
+                                }}
+                              >
+                                <LineChart className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs btn-square relative z-10 shrink-0"
+                                disabled={!strategy.builder_id}
+                                title={strategy.builder_id ? "Edit builder" : "No linked builder"}
+                                aria-label={
+                                  strategy.builder_id
+                                    ? `Edit builder for ${strategy.name}`
+                                    : "No linked builder"
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (strategy.builder_id) setEditingBuilderId(strategy.builder_id);
+                                }}
+                              >
+                                <Edit2 className="size-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </td>
                         <td className="align-top">
-                          <div className="font-medium text-primary">{strategy.name}</div>
-                          {!!strategy.underlying_names?.length && (
-                            <div className="text-xs text-base-content/55">
-                              {strategy.underlying_names.join(", ")}
+                          <div className="flex items-start gap-0.5">
+                            <div className="min-w-0">
+                              <div className="font-medium text-primary">{strategy.name}</div>
+                              {!!strategy.underlying_names?.length && (
+                                <div className="text-xs text-base-content/55">
+                                  {strategy.underlying_names.join(", ")}
+                                </div>
+                              )}
                             </div>
-                          )}
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs btn-square relative z-10 mt-0.5 shrink-0"
+                              disabled={(strategy.underlying_names ?? []).length === 0}
+                              title={
+                                (strategy.underlying_names ?? []).length > 0
+                                  ? "Underlying price (last 30 min)"
+                                  : "No underlyings"
+                              }
+                              aria-label={
+                                (strategy.underlying_names ?? []).length > 0
+                                  ? `Underlying price chart for ${strategy.name}`
+                                  : "No underlyings"
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if ((strategy.underlying_names ?? []).length > 0) {
+                                  setUnderlyingPrice({
+                                    strategyId: strategy.id,
+                                    name: strategy.name,
+                                  });
+                                }
+                              }}
+                            >
+                              <CandlestickChart className="size-3.5" />
+                            </button>
+                          </div>
                         </td>
                         <td className="align-top">
                           <div className="flex flex-col items-start gap-1">
@@ -417,16 +678,29 @@ export default function TraderStrategiesView() {
                               </span>
                             )}
                             {mismatchCount > 0 ? (
-                              <span className="text-[13px] font-medium text-warning">
-                                Mismatch - {mismatchCount}
+                              <span className="inline-flex items-center justify-end gap-0.5 text-[13px] font-medium text-warning">
+                                <span title="Follower cycles that did not match the master on the last auto-match check">
+                                  Mismatch - {mismatchCount}
+                                </span>
+                                <MismatchInfo
+                                  details={strategy.position_mismatch_details ?? []}
+                                  checkedAt={strategy.position_mismatch_at}
+                                  onOpenCycle={() => openDetail(strategy.id)}
+                                />
                               </span>
                             ) : null}
                           </div>
                         </td>
                         <td className="align-top text-right">
                           <div className="flex flex-col items-end gap-0.5 whitespace-nowrap text-sm tabular-nums">
-                            <span className={`font-medium ${pnlColor(combinedAbsDelta(strategy))}`}>
-                              {formatLakhsIN(combinedAbsDelta(strategy))}
+                            <span className="inline-flex items-center justify-end gap-0.5">
+                              <span
+                                title="Combined absolute delta (Δ × spot)"
+                                className={`font-medium ${pnlColor(combinedAbsDelta(strategy))}`}
+                              >
+                                {formatLakhsIN(combinedAbsDelta(strategy))}
+                              </span>
+                              <AbsoluteDeltaInfo strategy={strategy} />
                             </span>
                             <span className="text-[13px] text-base-content/70">
                               {formatDeltaBandLakhs(
@@ -445,14 +719,20 @@ export default function TraderStrategiesView() {
                         </td>
                         <td className="align-top text-right">
                           <div className="flex flex-col items-end gap-1">
-                            <span
-                              className={`whitespace-nowrap text-sm font-semibold tabular-nums ${pnlColor(
-                                toNum(strategy.pnl_total)
-                              )}`}
-                            >
-                              {toNum(strategy.pnl_total) != null
-                                ? formatMoneyIN(toNum(strategy.pnl_total)!)
-                                : "—"}
+                            <span className="inline-flex items-center justify-end gap-0.5">
+                              <span
+                                className={`whitespace-nowrap text-sm font-semibold tabular-nums ${pnlColor(
+                                  toNum(strategy.pnl_total)
+                                )}`}
+                              >
+                                {toNum(strategy.pnl_total) != null
+                                  ? formatMoneyIN(toNum(strategy.pnl_total)!)
+                                  : "—"}
+                              </span>
+                              <PremiumNotionalInfo
+                                row={premiumByStrategy[strategy.id]}
+                                loading={loadingPremium}
+                              />
                             </span>
                             <span className="text-[10px] tabular-nums text-base-content/60">
                               {formatSnapshotAt(strategy.pnl_updated_at) ?? "—"}
@@ -461,13 +741,25 @@ export default function TraderStrategiesView() {
                         </td>
                         <td className="align-top text-right">
                           <div className="flex flex-col items-end gap-0.5">
-                            <span className="whitespace-nowrap text-sm font-semibold tabular-nums">
-                              {strategy.margin_updated_at != null &&
-                              toNum(strategy.margin_blocked) != null
-                                ? formatLakhsIN(toNum(strategy.margin_blocked))
-                                : "—"}
+                            <span className="inline-flex items-center justify-end gap-0.5">
+                              <span
+                                className="whitespace-nowrap text-sm font-semibold tabular-nums"
+                                title="Blocked margin (SPAN + exposure)"
+                              >
+                                {strategy.margin_updated_at != null &&
+                                toNum(strategy.margin_blocked) != null
+                                  ? formatLakhsIN(toNum(strategy.margin_blocked))
+                                  : "—"}
+                              </span>
+                              <MarginUtilisedInfo
+                                strategy={strategy}
+                                varPct={DEFAULT_ONE_DAY_VAR_PCT}
+                              />
                             </span>
-                            <span className="whitespace-nowrap text-[13px] tabular-nums text-base-content/70">
+                            <span
+                              className="whitespace-nowrap text-[13px] tabular-nums text-base-content/70"
+                              title={`1D VaR = ${DEFAULT_ONE_DAY_VAR_PCT}% of SPAN`}
+                            >
                               {oneDayVar != null ? formatLakhsIN(oneDayVar) : "—"}
                             </span>
                             <span className="text-[10px] tabular-nums text-base-content/60">
@@ -633,6 +925,30 @@ export default function TraderStrategiesView() {
           strategyId={selectedId}
           onClose={() => setSelectedId(null)}
           onRefresh={() => void loadStrategies()}
+        />
+      )}
+
+      {editingBuilderId != null && (
+        <StrategyBuilderEditModal
+          builderId={editingBuilderId}
+          onClose={() => setEditingBuilderId(null)}
+          onSaved={() => void loadStrategies({ background: true })}
+        />
+      )}
+
+      {spreadCharts != null && (
+        <BuilderSpreadChartsModal
+          builderId={spreadCharts.builderId}
+          builderName={spreadCharts.name}
+          onClose={() => setSpreadCharts(null)}
+        />
+      )}
+
+      {underlyingPrice != null && (
+        <StrategyUnderlyingPriceModal
+          strategyId={underlyingPrice.strategyId}
+          name={underlyingPrice.name}
+          onClose={() => setUnderlyingPrice(null)}
         />
       )}
 
