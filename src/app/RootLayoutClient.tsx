@@ -61,7 +61,7 @@ export default function RootLayoutClient({
       const isTraderRole = user?.role === 'trader';
 
       if (skipsForcedOnboarding(user)) {
-        if (pathname?.startsWith('/onboarding')) {
+        if (!isTraderRole && pathname?.startsWith('/onboarding')) {
           router.push('/home');
         }
       } else if (user?.kyc_skipped) {

@@ -812,7 +812,9 @@ export default function TradeCycles({
     <div>
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
-        <h4 className="text-xl font-semibold">Trade Cycles ({trade_cycles.length})</h4>
+        <h4 className={isTrader ? "text-sm font-semibold" : "text-xl font-semibold"}>
+          Trade Cycles ({trade_cycles.length})
+        </h4>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowAddCyclesModal(true)}
@@ -939,9 +941,9 @@ export default function TradeCycles({
       {/* Existing Cycles */}
       <div className="mb-8">
         <div className="overflow-x-auto rounded-xl border border-base-300/70 bg-base-100/70">
-          <table className="table">
+          <table className={isTrader ? "table table-xs text-[13px]" : "table"}>
             <thead>
-              <tr>
+              <tr className={isTrader ? "text-[11px] uppercase tracking-wide text-base-content/45" : undefined}>
                 <th>Select</th>
                 <th>Cycle</th>
                 <th>User</th>
@@ -1036,7 +1038,7 @@ export default function TradeCycles({
                       </div>
                     </td>
                     <td>{cycle.no_of_positions || 0}</td>
-                    <td className={cycle.pnl_total != null && cycle.pnl_total > 0 ? "text-emerald-600 dark:text-emerald-400" : cycle.pnl_total != null && cycle.pnl_total < 0 ? "text-red-600 dark:text-red-400" : ""}>
+                    <td className={cycle.pnl_total != null && cycle.pnl_total > 0 ? (isTrader ? "font-semibold tabular-nums text-success" : "text-emerald-600 dark:text-emerald-400") : cycle.pnl_total != null && cycle.pnl_total < 0 ? (isTrader ? "font-semibold tabular-nums text-error" : "text-red-600 dark:text-red-400") : "tabular-nums"}>
                       {cycle.pnl_total !== null && cycle.pnl_total !== undefined ? formatMoneyIN(cycle.pnl_total) : formatMoneyIN(0)}
                     </td>
                     <td className="whitespace-nowrap">
@@ -1131,12 +1133,14 @@ export default function TradeCycles({
       {showModal && selectedTradeCycleId && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl">
-              <div className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
-                <div className="h-5 w-40 animate-pulse rounded bg-base-300/70" />
-              </div>
-              <div className="flex flex-1 items-center justify-center p-4">
-                <span className="loading loading-spinner loading-lg" />
+            <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/40 p-4">
+              <div className="flex max-h-[88vh] w-11/12 max-w-4xl flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100">
+                <div className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
+                  <div className="h-5 w-40 animate-pulse rounded bg-base-300/70" />
+                </div>
+                <div className="flex h-40 items-center justify-center p-4">
+                  <span className="loading loading-spinner loading-lg" />
+                </div>
               </div>
             </div>
           }

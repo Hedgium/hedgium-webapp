@@ -176,6 +176,13 @@ export async function getTraderStrategy(id: number): Promise<TraderStrategyDetai
   return readJson(res);
 }
 
+export async function completeTraderStrategy(
+  id: number
+): Promise<{ status: string; message: string; closed_trade_cycles?: number }> {
+  const res = await authFetch(`trader/strategies/${id}/complete/`, { method: "POST" });
+  return readJson(res);
+}
+
 export async function getTraderStrategyPositions(
   id: number
 ): Promise<TraderStrategyPositions> {

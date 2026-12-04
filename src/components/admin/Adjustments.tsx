@@ -73,7 +73,10 @@ function Adjustment({
     const newValue = !adjustment.completed;
     setTogglingCompleted(true);
     try {
-      const res = await authFetch(`strategies/adjustments/${adjId}/`, {
+      const updatePath = isTrader
+        ? `trader/strategies/${strategyId}/adjustments/${adjId}/`
+        : `strategies/adjustments/${adjId}/`;
+      const res = await authFetch(updatePath, {
         method: "PUT",
         body: JSON.stringify({ completed: newValue }),
       });
@@ -148,14 +151,14 @@ function Adjustment({
   }
 
   return (
-    <div className="border border-base-300 rounded-xl mb-2 bg-base-100/70">
+    <div className={isTrader ? "mb-2 border border-base-300/80 bg-base-100" : "border border-base-300 rounded-xl mb-2 bg-base-100/70"}>
       <div
         className="flex items-center justify-between px-4 py-2 cursor-pointer"
         onClick={() => setOpen(!open)}
       >
         <div className="flex items-center gap-4">
           <span className="font-bold">v{adjustment.version}</span>
-          <span className="text-gray-700">{adjustment.title || "-"}</span>
+          <span className={isTrader ? "text-sm text-base-content/80" : "text-gray-700"}>{adjustment.title || "-"}</span>
           {(adjustment.require_entry_spread || adjustment.version === 1) && (
             <span className="badge badge-ghost badge-sm">entry spread</span>
           )}
@@ -257,7 +260,7 @@ function Adjustment({
       {open && (
         <div className="px-4 py-2 border-t border-base-300 rounded-xl bg-base-100">
           <div className="overflow-x-auto">
-            <table className="table w-full">
+            <table className={isTrader ? "table table-xs w-full text-[13px]" : "table w-full"}>
               <thead>
                 <tr>
                   <th>Leg #</th>
