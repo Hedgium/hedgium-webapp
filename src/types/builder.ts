@@ -101,6 +101,8 @@ export interface StrategyBuilder {
     /** When set, replaces each profile's order value factor for batching. */
     order_value_factor?: number | null;
     adjustment_required?: boolean;
+    /** When false, orders for this builder are placed in a single batch. */
+    batch_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;
@@ -143,6 +145,7 @@ export interface StrategyBuilderCreate {
     multiplier_allowed?: boolean;
     order_value_factor?: number | null;
     adjustment_required?: boolean;
+    batch_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;
@@ -177,6 +180,7 @@ export interface StrategyBuilderUpdate {
     multiplier_allowed?: boolean;
     order_value_factor?: number | null;
     adjustment_required?: boolean;
+    batch_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
     auto_match_allowed?: boolean;

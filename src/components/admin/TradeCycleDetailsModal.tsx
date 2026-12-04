@@ -136,6 +136,20 @@ function isOpenLiveOrder(order: LiveOrder): boolean {
     return !TERMINAL_ORDER_STATUSES.has((order.status || "").toUpperCase());
 }
 
+function formatOrderTimestamp(value: string | null | undefined): string {
+    if (value == null || value === "") return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+    });
+}
+
 function liveApiError(data: unknown, fallback: string): string {
     if (!data || typeof data !== "object") return fallback;
     const payload = data as Record<string, unknown>;
@@ -1076,6 +1090,7 @@ export default function TradeCycleDetailsModal({
                                                 <thead>
                                                     <tr className="text-xs uppercase text-base-content/60">
                                                         <th>Order ID</th>
+                                                        <th className="whitespace-nowrap">Time</th>
                                                         <th>Instrument</th>
                                                         <th>Type</th>
                                                         <th>Side</th>
@@ -1094,6 +1109,9 @@ export default function TradeCycleDetailsModal({
                                                             <tr key={order.order_id}>
                                                                 <td className="font-mono text-xs">
                                                                     {order.order_id}
+                                                                </td>
+                                                                <td className="whitespace-nowrap text-xs text-base-content/80">
+                                                                    {formatOrderTimestamp(order.order_timestamp)}
                                                                 </td>
                                                                 <td className="font-medium">
                                                                     {order.tradingsymbol}
