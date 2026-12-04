@@ -196,6 +196,7 @@ export default function BuilderForm({
         multiplier_allowed: false,
         order_value_factor: null,
         adjustment_required: true,
+        batch_required: true,
         auto_approve_adjustments: false,
         auto_approve_max: null,
         auto_match_allowed: false,
@@ -298,6 +299,7 @@ export default function BuilderForm({
                         ? null
                         : Number(initialData.order_value_factor),
                 adjustment_required: initialData.adjustment_required ?? true,
+                batch_required: initialData.batch_required ?? true,
                 auto_approve_adjustments: initialData.auto_approve_adjustments ?? false,
                 auto_approve_max:
                     initialData.auto_approve_max == null
@@ -1360,6 +1362,24 @@ export default function BuilderForm({
                             type="checkbox"
                             name="adjustment_required"
                             checked={formData.adjustment_required ?? true}
+                            onChange={handleChange}
+                            className="toggle toggle-primary"
+                        />
+                    </label>
+                </div>
+
+                <div className="form-control">
+                    <label className="label cursor-pointer justify-start gap-4 py-0">
+                        <span className="label-text text-sm font-medium text-base-content/80 flex items-center gap-1">
+                            Batch required
+                            <span className="tooltip tooltip-right" data-tip="When off, entry, exit, match, and position-adjust orders are placed in one batch instead of being split by order value.">
+                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-base-300 text-base-content text-[10px] font-bold cursor-default select-none">i</span>
+                            </span>
+                        </span>
+                        <input
+                            type="checkbox"
+                            name="batch_required"
+                            checked={formData.batch_required ?? true}
                             onChange={handleChange}
                             className="toggle toggle-primary"
                         />
