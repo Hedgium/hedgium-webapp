@@ -9,8 +9,11 @@ type StrategyDailyReportData = {
   report_date: string;
   full_report_html: string | null;
   active_report_html: string | null;
+  corporate_actions_html: string | null;
   updated_at: string;
 };
+
+type ReportTab = "active" | "full" | "corporate";
 
 export type StrategyDailyReportModalProps = {
   onClose: () => void;
@@ -22,7 +25,7 @@ export default function StrategyDailyReportModal({
   const [data, setData] = useState<StrategyDailyReportData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"active" | "full">("active");
+  const [tab, setTab] = useState<ReportTab>("active");
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +53,11 @@ export default function StrategyDailyReportModal({
   }, []);
 
   const html =
-    tab === "active" ? data?.active_report_html : data?.full_report_html;
+    tab === "active"
+      ? data?.active_report_html
+      : tab === "full"
+        ? data?.full_report_html
+        : data?.corporate_actions_html;
 
   return (
     <div className="modal modal-open">
@@ -94,6 +101,14 @@ export default function StrategyDailyReportModal({
               onClick={() => setTab("full")}
             >
               Full Report
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className={`tab ${tab === "corporate" ? "tab-active" : ""}`}
+              onClick={() => setTab("corporate")}
+            >
+              Corporate Actions
             </button>
           </div>
         )}
