@@ -238,6 +238,21 @@ export interface TraderMetricSnapshot {
   spot?: Record<string, number> | null;
 }
 
+/** Live master-cycle PnL row pushed on ``ws/trader/live-pnl/``. */
+export interface LivePnlRow {
+  strategy_id: number;
+  live_pnl: number;
+  snapshot_pnl: number;
+  snapshot_at: string | null;
+  partial: boolean;
+}
+
+export interface LivePnlMessage {
+  type: "live_pnl";
+  as_of: string;
+  rows: LivePnlRow[];
+}
+
 export interface Paginated<T> {
   count: number;
   next: string | null;

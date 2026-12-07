@@ -159,7 +159,7 @@ function Adjustment({
         <div className="flex items-center gap-4">
           <span className="font-bold">v{adjustment.version}</span>
           <span className={isTrader ? "text-sm text-base-content/80" : "text-gray-700"}>{adjustment.title || "-"}</span>
-          {(adjustment.require_entry_spread || adjustment.version === 1) && (
+          {adjustment.require_entry_spread && (
             <span className="badge badge-ghost badge-sm">entry spread</span>
           )}
           {adjustment.spread != null && adjustment.spread !== "" && (

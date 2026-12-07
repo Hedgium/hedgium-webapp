@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import { CandlestickChart, Check, Edit2, Info, LineChart, Radio, RefreshCw, X } from "lucide-react";
 import useAlert from "@/hooks/useAlert";
+import { useLiveStrategyPnl } from "@/hooks/useLiveStrategyPnl";
 import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
 import { authFetch } from "@/utils/api";
 import { waitForCeleryTaskComplete } from "@/utils/celeryTask";
@@ -394,6 +395,9 @@ export default function TraderStrategiesView() {
       ? liveMargin.available_total
       : activeProfile?.margin_equity ?? null;
 
+  const strategyIds = useMemo(() => rows.map((row) => row.id), [rows]);
+  const { liveByStrategy } = useLiveStrategyPnl(strategyIds);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="w-full flex-1 overflow-y-auto p-4 lg:p-6">
@@ -482,6 +486,12 @@ export default function TraderStrategiesView() {
                   rows.map((strategy) => {
                     const counts = countsByStrategy[strategy.id];
                     const liveSpots = spotsByStrategy[strategy.id];
+                    const livePnlRow = liveByStrategy[strategy.id];
+                    const showLivePnl =
+                      livePnlRow != null && livePnlRow.partial === false;
+                    const displayPnl = showLivePnl
+                      ? livePnlRow.live_pnl
+                      : toNum(strategy.pnl_total);
                     const spotSource =
                       liveSpots && Object.keys(liveSpots).length > 0
                         ? liveSpots
@@ -722,11 +732,11 @@ export default function TraderStrategiesView() {
                             <span className="inline-flex items-center justify-end gap-0.5">
                               <span
                                 className={`whitespace-nowrap text-sm font-semibold tabular-nums ${pnlColor(
-                                  toNum(strategy.pnl_total)
+                                  displayPnl
                                 )}`}
                               >
-                                {toNum(strategy.pnl_total) != null
-                                  ? formatMoneyIN(toNum(strategy.pnl_total)!)
+                                {displayPnl != null
+                                  ? formatMoneyIN(displayPnl)
                                   : "—"}
                               </span>
                               <PremiumNotionalInfo
@@ -734,9 +744,19 @@ export default function TraderStrategiesView() {
                                 loading={loadingPremium}
                               />
                             </span>
-                            <span className="text-[10px] tabular-nums text-base-content/60">
-                              {formatSnapshotAt(strategy.pnl_updated_at) ?? "—"}
-                            </span>
+                            {showLivePnl ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
+                                <span
+                                  className="inline-block size-1.5 rounded-full bg-success"
+                                  aria-hidden
+                                />
+                                Live
+                              </span>
+                            ) : (
+                              <span className="text-[10px] tabular-nums text-base-content/60">
+                                {formatSnapshotAt(strategy.pnl_updated_at) ?? "—"}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="align-top text-right">

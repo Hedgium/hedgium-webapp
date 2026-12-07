@@ -19,7 +19,6 @@ import {
 import useAlert from "@/hooks/useAlert";
 import PositionsTable, { Position } from "@/components/positions/PositionsTable";
 import UnmappedOrdersTable, { UnmappedOrder } from "@/components/positions/UnmappedOrdersTable";
-import PositionsSummary from "@/components/positions/PositionsSummary";
 import TradeCycleDetailsModalSkeleton from "@/components/skeletons/TradeCycleDetailsModalSkeleton";
 import { formatMoneyIN } from "@/utils/formatNumber";
 import {
@@ -41,6 +40,25 @@ type OptionSideFilter = "all" | "CE" | "PE";
 function matchesOptionSide(pos: Position, side: OptionSideFilter): boolean {
     if (side === "all") return true;
     return (pos.option_type || "").trim().toUpperCase() === side;
+}
+
+function storedPnlLine(
+    positions: Position[],
+    totals: TradeCycleDetails["totals"] | null | undefined,
+    useBackendTotals: boolean
+) {
+    if (useBackendTotals && totals) {
+        return {
+            total: totals.pnl_total ?? 0,
+            realised: totals.realised_total ?? 0,
+            unrealised: totals.unrealised_total ?? 0,
+        };
+    }
+    return {
+        total: positions.reduce((acc, pos) => acc + (pos.pnl || 0), 0),
+        realised: positions.reduce((acc, pos) => acc + (pos.realised_total || 0), 0),
+        unrealised: positions.reduce((acc, pos) => acc + (pos.unrealised_total ?? 0), 0),
+    };
 }
 
 const CYCLE_TAB_CONFIG: {
@@ -713,31 +731,28 @@ export default function TradeCycleDetailsModal({
     }
 
     async function refreshStoredPnl(resolvedProfileId?: number) {
-        if (isTraderScope) {
-            try {
-                setRefreshingStored(true);
-                setError(null);
-                await fetchDetails({ silent: true });
-            } finally {
-                setRefreshingStored(false);
-            }
-            return;
-        }
         try {
             setRefreshingStored(true);
             setError(null);
 
-            const pid =
-                resolvedProfileId ??
-                tradeCycle?.profile_id ??
-                data?.trade_cycle?.profile_id;
-            if (!pid) {
-                throw new Error("Missing profile id for this trade cycle");
+            const refreshPath = isTraderScope
+                ? `trader/strategies/${strategyId}/trade-cycles/${tradeCycleId}/refresh-pnl/`
+                : null;
+            let res: Response;
+            if (refreshPath) {
+                res = await authFetch(refreshPath, { method: "POST" });
+            } else {
+                const pid =
+                    resolvedProfileId ??
+                    tradeCycle?.profile_id ??
+                    data?.trade_cycle?.profile_id;
+                if (!pid) {
+                    throw new Error("Missing profile id for this trade cycle");
+                }
+                res = await authFetch(`positions/pnl/refresh/trades/async/${pid}/`, {
+                    method: "POST",
+                });
             }
-
-            const res = await authFetch(`positions/pnl/refresh/trades/async/${pid}/`, {
-                method: "POST",
-            });
             const startData = await res.json();
 
             if (!res.ok) {
@@ -953,6 +968,15 @@ export default function TradeCycleDetailsModal({
     const filteredStoredPositions = useMemo(
         () => (data?.positions ?? []).filter((pos) => matchesOptionSide(pos, optionSide)),
         [data?.positions, optionSide]
+    );
+    const storedPnl = useMemo(
+        () =>
+            storedPnlLine(
+                filteredStoredPositions,
+                data?.totals,
+                optionSide === "all"
+            ),
+        [filteredStoredPositions, data?.totals, optionSide]
     );
     const optionFilterEmpty =
         optionSide === "all" ? "No positions yet." : `No ${optionSide} positions.`;
@@ -1492,30 +1516,51 @@ export default function TradeCycleDetailsModal({
 
                             {activeTab === "stored" && (
                                 <div>
-                                    <div className="mb-3 flex items-center justify-end gap-2">
-                                        <span className="badge badge-outline badge-sm">
-                                            {data.positions.length}{" "}
-                                            {data.positions.length === 1 ? "position" : "positions"}
+                                    <div className="mb-3 flex items-center gap-x-4 text-sm">
+                                        <span className="text-base-content/50">
+                                            Total{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.total >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.total)}
+                                            </span>
+                                        </span>
+                                        <span className="text-base-content/50">
+                                            Realised{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.realised >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.realised)}
+                                            </span>
+                                        </span>
+                                        <span className="text-base-content/50">
+                                            Unrealised{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.unrealised >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.unrealised)}
+                                            </span>
                                         </span>
                                         <button
                                             onClick={() => void refreshStoredPnl()}
                                             disabled={refreshingStored || !profileId}
-                                            className="btn btn-sm btn-ghost"
-                                            title="Refresh stored positions / PnL"
+                                            className="btn btn-ghost btn-xs ml-auto"
+                                            title="Refresh PnL"
                                             type="button"
+                                            aria-label="Refresh PnL"
                                         >
                                             <RefreshCw
-                                                size={16}
+                                                size={14}
                                                 className={refreshingStored ? "animate-spin" : ""}
                                             />
                                         </button>
                                     </div>
-
-                                    <PositionsSummary
-                                        positions={filteredStoredPositions}
-                                        totals={optionSide === "all" ? data.totals || null : null}
-                                        className="mb-4"
-                                    />
 
                                     <div className={brokerBook ? "mb-4 overflow-hidden border border-base-300/80" : "mb-4 rounded-lg border border-base-300"}>
                                         <PositionsTable
