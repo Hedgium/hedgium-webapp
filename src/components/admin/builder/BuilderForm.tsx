@@ -1337,8 +1337,8 @@ export default function BuilderForm({
                     </label>
                     <input
                         type="number"
-                        step="0.1"
-                        min="0.01"
+                        // step="0.1"
+                        min="1"
                         name="order_value_factor"
                         value={optionalNumberValue(formData.order_value_factor)}
                         onChange={handleChange}
