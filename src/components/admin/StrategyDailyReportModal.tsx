@@ -126,7 +126,9 @@ export default function StrategyDailyReportModal({
           ) : (
             <iframe
               title={`Strategy ${tab} report`}
-              className="w-full h-full rounded-lg border border-base-300 bg-white"
+              className={`w-full h-full rounded-lg border border-base-300 ${
+                tab === "corporate" ? "bg-[#0f1115]" : "bg-white"
+              }`}
               sandbox="allow-same-origin"
               srcDoc={html ?? "<p>No content</p>"}
             />
