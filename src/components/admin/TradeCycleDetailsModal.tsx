@@ -62,6 +62,7 @@ interface TradeCycleDetails {
         exchange?: string | null;
         broker_name?: string | null;
         name: string;
+        is_master?: boolean;
         state: string;
         sub_state: string;
         description: string | null;
@@ -149,6 +150,20 @@ const TERMINAL_ORDER_STATUSES = new Set([
 
 function isOpenLiveOrder(order: LiveOrder): boolean {
     return !TERMINAL_ORDER_STATUSES.has((order.status || "").toUpperCase());
+}
+
+function formatOrderTimestamp(value: string | null | undefined): string {
+    if (value == null || value === "") return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+    });
 }
 
 function liveApiError(data: unknown, fallback: string): string {
@@ -1816,7 +1831,9 @@ export default function TradeCycleDetailsModal({
                             <p className="mb-4 text-xs text-base-content/60">
                                 LIMIT at best bid/offer. Open orders follow the standard modify-price loop until filled.
                                 {isTraderScope
-                                    ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
+                                    ? data?.trade_cycle.is_master
+                                        ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
+                                        : " This order is placed on this profile only."
                                     : ""}
                             </p>
 

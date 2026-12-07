@@ -98,6 +98,14 @@ export interface TraderStrategyRow {
   last_approved?: boolean | null;
   last_completed?: boolean | null;
   position_mismatch_count?: number;
+  position_mismatch_details?: {
+    trade_cycle_id: number;
+    client_name?: string;
+    missing?: number;
+    extra?: number;
+    buy_mismatch?: number;
+    sell_mismatch?: number;
+  }[];
   position_mismatch_at?: string | null;
 }
 
@@ -147,6 +155,29 @@ export interface TraderStrategyCounts {
   pending_orders_count: number;
   open_orders_count: number;
   trade_cycle_count: number;
+}
+
+export interface TraderPremiumNotionalAmounts {
+  call_premium: number;
+  put_premium: number;
+  call_notional: number;
+  put_notional: number;
+  buy_call_premium?: number;
+  buy_put_premium?: number;
+  buy_call_notional?: number;
+  buy_put_notional?: number;
+  short_call_premium?: number;
+  short_put_premium?: number;
+  short_call_notional?: number;
+  short_put_notional?: number;
+}
+
+export interface TraderPremiumNotional {
+  strategy_id: number;
+  master_trade_cycle_id: number | null;
+  spot_by_underlying: Record<string, number>;
+  by_expiry: (TraderPremiumNotionalAmounts & { expiry: string })[];
+  totals: TraderPremiumNotionalAmounts;
 }
 
 export interface TraderStrategyLeg {
@@ -205,6 +236,21 @@ export interface TraderMetricSnapshot {
   straddle_level?: number | null;
   margin_utilised?: number | null;
   spot?: Record<string, number> | null;
+}
+
+/** Live master-cycle PnL row pushed on ``ws/trader/live-pnl/``. */
+export interface LivePnlRow {
+  strategy_id: number;
+  live_pnl: number;
+  snapshot_pnl: number;
+  snapshot_at: string | null;
+  partial: boolean;
+}
+
+export interface LivePnlMessage {
+  type: "live_pnl";
+  as_of: string;
+  rows: LivePnlRow[];
 }
 
 export interface Paginated<T> {

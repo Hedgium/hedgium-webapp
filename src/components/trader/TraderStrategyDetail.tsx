@@ -26,18 +26,18 @@ import {
 } from "@/services/trader";
 import useAlert from "@/hooks/useAlert";
 import type { TraderSpotSnapshot, TraderStrategyDetail } from "@/types/trader";
-import Adjustments, { type AdjustmentData } from "@/components/admin/Adjustments";
-import TradeCycles, { type TradeCycle } from "@/components/admin/TradeCycles";
-import AdjustmentTriggerMenu from "@/components/admin/strategy/AdjustmentTriggerMenu";
+import Adjustments, { type AdjustmentData } from "@/components/trader/adjustments/Adjustments";
+import TradeCycles, { type TradeCycle } from "@/components/trader/cycles/TradeCycles";
+import AdjustmentTriggerMenu from "@/components/trader/adjustments/AdjustmentTriggerMenu";
 import ManualAdjustmentModal, {
   type ManualAdjustmentInitialValues,
-} from "@/components/admin/strategy/ManualAdjustmentModal";
-import TradeCycleDetailsModal from "@/components/admin/TradeCycleDetailsModal";
+} from "@/components/trader/adjustments/ManualAdjustmentModal";
+import TradeCycleDetailsModal from "@/components/trader/cycles/TradeCycleDetailsModal";
 import { toNum } from "./strategyDisplay";
 import TradeCycleDetailsModalSkeleton from "@/components/skeletons/TradeCycleDetailsModalSkeleton";
 
 const StrategyMetricSnapshotsModal = dynamic(
-  () => import("@/components/admin/strategy/StrategyMetricSnapshots"),
+  () => import("@/components/trader/strategy/StrategyMetricSnapshots"),
   { ssr: false }
 );
 
@@ -367,10 +367,10 @@ export default function TraderStrategyDetailModal({
 
   return (
     <dialog
-      className="modal modal-open !bg-base-100"
+      className="modal modal-open"
       aria-labelledby="trader-strategy-title"
     >
-      <div className="modal-box !m-0 flex !h-dvh !max-h-none !w-screen !max-w-none flex-col !overflow-hidden !rounded-none !bg-base-100 !p-0 !shadow-none">
+      <div className="modal-box flex h-[94vh] w-[calc(100vw-1rem)] max-w-none flex-col overflow-hidden p-0 sm:w-[calc(100vw-2rem)]">
         <header className="flex shrink-0 items-center gap-3 border-b border-base-300 bg-base-100 px-4 py-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

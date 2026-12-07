@@ -18,7 +18,7 @@ import { useTraderStore } from "@/store/traderStore";
 import type { TraderInvite, TraderProfile, TraderSubscription } from "@/types/trader";
 
 const ProfileLiveTradingPanel = dynamic(
-  () => import("@/components/admin/profiles/ProfileLiveTradingPanel"),
+  () => import("@/components/trader/profiles/ProfileLiveTradingPanel"),
   { ssr: false, loading: () => null }
 );
 

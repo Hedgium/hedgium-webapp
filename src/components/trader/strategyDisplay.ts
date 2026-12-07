@@ -62,6 +62,15 @@ export function combinedAbsDelta(strategy: TraderStrategyRow): number | null {
   return any ? sum : null;
 }
 
+export function formatGreek(v: number | string | null | undefined): string {
+  const n = toNum(v);
+  if (n == null) return "—";
+  return n.toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
+}
+
 export function formatSpotPrice(v: number | string): string {
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n)) return String(v);
