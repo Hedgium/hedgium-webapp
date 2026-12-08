@@ -676,7 +676,7 @@ export default function StrategyOptionChainModal({
           <h2 className="text-lg font-semibold truncate">Option chains — {strategyName}</h2>
           <p className="text-sm text-base-content/60 tabular-nums">
             Live LTP:{" "}
-            {underlyingLtp != null ? underlyingLtp.toFixed(2) : "—"}
+            {underlyingLtp != null ? underlyingLtp.toFixed(1) : "—"}
             {streamNote && <span className="ml-2 text-warning">{streamNote}</span>}
           </p>
         </div>

@@ -891,7 +891,10 @@ export default function TradeCycleDetailsModal({
         }
     }
 
+    const skipStoredTabRefresh = useRef(true);
+
     useEffect(() => {
+        skipStoredTabRefresh.current = true;
         setInternalTab("positions");
         setData(null);
         setLoading(true);
@@ -902,20 +905,24 @@ export default function TradeCycleDetailsModal({
         let cancelled = false;
         (async () => {
             const knownProfileId = tradeCycle?.profile_id;
-            // Overlap broker live fetch with details when profile id is already known.
+            // Live book and All-positions PnL start on open, not when a tab is selected.
+            if (isTraderScope) {
+                void refreshStoredPnl();
+            } else if (knownProfileId) {
+                void refreshStoredPnl(knownProfileId);
+            }
             const [next] = await Promise.all([
                 fetchDetails(),
                 knownProfileId ? fetchLivePositions(knownProfileId) : Promise.resolve(),
             ]);
             if (cancelled) return;
             const pid = next?.trade_cycle?.profile_id ?? knownProfileId;
-            if (!knownProfileId) {
-                await fetchLivePositions(pid);
-            }
-            await fetchLiveOrders(next, pid);
+            await Promise.all([
+                knownProfileId ? Promise.resolve() : fetchLivePositions(pid),
+                fetchLiveOrders(next, pid),
+            ]);
             if (cancelled) return;
-            // Same as before: kick off broker→DB PnL refresh on open.
-            if (pid && !isTraderScope) {
+            if (!isTraderScope && !knownProfileId && pid) {
                 void refreshStoredPnl(pid);
             }
         })();
@@ -997,6 +1004,17 @@ export default function TradeCycleDetailsModal({
     const onLiveCountsRef = useRef(onLiveCounts);
     onLiveCountsRef.current = onLiveCounts;
     useEffect(() => {
+        if (skipStoredTabRefresh.current) {
+            skipStoredTabRefresh.current = false;
+            return;
+        }
+        if (activeTab !== "stored") return;
+        if (!isTraderScope && !profileId) return;
+        void refreshStoredPnl();
+        // Refresh when the user switches onto All positions, not on the open fetch.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, tradeCycleId]);
+    useEffect(() => {
         if (!embedded) return;
         onLiveCountsRef.current?.({
             positions: loading || loadingLivePositions ? null : displayPositions.length,
@@ -1025,7 +1043,7 @@ export default function TradeCycleDetailsModal({
             className={
                 embedded
                     ? "flex min-h-0 flex-col bg-base-100"
-                    : "fixed left-1/2 top-1/2 z-[1101] flex max-h-[88vh] w-11/12 max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
+                    : "fixed left-1/2 top-1/2 z-[1101] flex max-h-[88vh] w-11/12 max-w-7xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
             }
             role={embedded ? undefined : "dialog"}
             aria-modal={embedded ? undefined : "true"}
@@ -1607,7 +1625,7 @@ export default function TradeCycleDetailsModal({
                     onClick={closeTradesPanel}
                 />
                 <div
-                    className="fixed left-1/2 top-1/2 z-[1201] flex max-h-[88vh] w-11/12 max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
+                    className="fixed left-1/2 top-1/2 z-[1201] flex max-h-[88vh] w-11/12 max-w-7xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="position-trades-title"

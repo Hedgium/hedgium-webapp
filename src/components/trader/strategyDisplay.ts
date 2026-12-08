@@ -75,8 +75,8 @@ export function formatSpotPrice(v: number | string): string {
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n)) return String(v);
   return n.toLocaleString(undefined, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 4,
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
   });
 }
 

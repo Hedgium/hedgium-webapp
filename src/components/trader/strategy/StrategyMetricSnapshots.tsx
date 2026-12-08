@@ -69,10 +69,13 @@ function formatMoney(v: number | string | null | undefined): string {
   return n == null ? "—" : formatMoneyIN(n);
 }
 
-function formatSpot(spot: Record<string, number> | null | undefined): string {
+function formatSpot(
+  spot: Record<string, number> | null | undefined,
+  digits = 1
+): string {
   if (!spot || !Object.keys(spot).length) return "—";
   return Object.entries(spot)
-    .map(([sym, px]) => `${sym} ${Number(px).toFixed(2)}`)
+    .map(([sym, px]) => `${sym} ${Number(px).toFixed(digits)}`)
     .join(", ");
 }
 
@@ -607,9 +610,9 @@ export default function StrategyMetricSnapshotsModal({
                     </td>
                     <td
                       className="text-xs whitespace-nowrap max-w-[12rem] truncate"
-                      title={formatSpot(row.future)}
+                      title={formatSpot(row.future, 2)}
                     >
-                      {formatSpot(row.future)}
+                      {formatSpot(row.future, 2)}
                     </td>
                   </tr>
                 ))}

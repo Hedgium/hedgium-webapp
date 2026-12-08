@@ -242,8 +242,8 @@ export default function MarketHeader() {
                 <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
                   <span className="text-xl font-semibold tabular-nums tracking-tight text-base-content">
                     {item.value.toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
                     })}
                   </span>
                   <div
