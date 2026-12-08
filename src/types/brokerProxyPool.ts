@@ -19,6 +19,13 @@ export const BROKER_PROXY_POOL_BROKERS = [
 
 export type BrokerProxyPoolBroker = (typeof BROKER_PROXY_POOL_BROKERS)[number];
 
+export type BrokerProxyPoolCheck = {
+  ok: boolean;
+  observed_ip: string | null;
+  expected_ip: string;
+  detail: string;
+};
+
 export type BrokerProxyPool = {
   id: number;
   broker_name: BrokerProxyPoolBroker;
