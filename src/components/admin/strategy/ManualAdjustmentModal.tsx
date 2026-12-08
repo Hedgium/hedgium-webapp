@@ -40,6 +40,9 @@ interface Props {
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"] as const;
 
+/** Wait until strike nudges pause, then validate and quote once. */
+const STRIKE_QUOTE_DELAY_MS = 400;
+
 /** Listed expiries in the next 4 calendar months, this month included. */
 function expiriesWithinMonths(expiries: string[], months = 4): string[] {
     const now = new Date();
@@ -254,6 +257,14 @@ function limitPriceFromQuote(quote: QuoteRow | null, action: string): number | n
     return positivePrice(levels?.[0]?.price) ?? positivePrice(quote.last_price);
 }
 
+interface HeldQuote {
+    index: number;
+    strike: number;
+    optionType: "CE" | "PE";
+    gen: number;
+    timer: ReturnType<typeof setTimeout>;
+}
+
 async function quoteForToken(token: string): Promise<QuoteRow | null> {
     const res = await authFetch("market/quotes/", {}, { instruments: token });
     if (!res.ok) return null;
@@ -295,6 +306,8 @@ export default function ManualAdjustmentModal({
     const [submitting, setSubmitting] = useState(false);
     const [strikeSteps, setStrikeSteps] = useState<Record<string, number | null>>({});
     const [resolving, setResolving] = useState<Record<number, boolean>>({});
+    const [draftQuotePending, setDraftQuotePending] = useState(false);
+    const [strikeHold, setStrikeHold] = useState<Record<number, number>>({});
     const strikeStepRequested = useRef<Set<string>>(new Set());
     const resolvingRef = useRef<Set<number>>(new Set());
     const expiryCache = useRef<Map<string, string[]>>(new Map());
@@ -302,14 +315,29 @@ export default function ManualAdjustmentModal({
     const mountedRef = useRef(true);
     const editorRef = useRef(editor);
     editorRef.current = editor;
+    const legsRef = useRef(legs);
+    legsRef.current = legs;
+    const strikeHoldRef = useRef(strikeHold);
+    strikeHoldRef.current = strikeHold;
+    const strikeQuoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const resolveInflight = useRef<Promise<LegDraft | null> | null>(null);
+    const heldQuotes = useRef<Map<number, HeldQuote>>(new Map());
+    const liveQuoteGens = useRef<Set<number>>(new Set());
+    const legInflightGen = useRef<Map<number, number>>(new Map());
+    const quoteGenSeq = useRef(0);
+    const savingEdit = useRef(false);
     const alert = useAlert();
     const formOpen = editor !== null;
     const strategyUnderlyings = underlyings.map((name) => name.trim()).filter(Boolean);
 
     useEffect(() => {
         mountedRef.current = true;
+        const quotes = heldQuotes.current;
+        const strikeTimer = strikeQuoteTimer;
         return () => {
             mountedRef.current = false;
+            if (strikeTimer.current) clearTimeout(strikeTimer.current);
+            for (const quote of quotes.values()) clearTimeout(quote.timer);
         };
     }, []);
 
@@ -340,6 +368,45 @@ export default function ManualAdjustmentModal({
             })();
         }
     }, [legs]);
+
+    function commitEditor(next: { index: number | "new"; draft: LegDraft } | null) {
+        editorRef.current = next;
+        setEditor(next);
+    }
+
+    function updateLegs(recipe: (prev: AdjustmentLeg[]) => AdjustmentLeg[]) {
+        const next = recipe(legsRef.current);
+        legsRef.current = next;
+        setLegs(next);
+    }
+
+    function syncHold(next: Record<number, number>) {
+        strikeHoldRef.current = next;
+        setStrikeHold(next);
+    }
+
+    function clearStrikeQuoteTimer() {
+        if (!strikeQuoteTimer.current) return;
+        clearTimeout(strikeQuoteTimer.current);
+        strikeQuoteTimer.current = null;
+        setDraftQuotePending(false);
+    }
+
+    function cancelHeldStrikes() {
+        for (const quote of heldQuotes.current.values()) clearTimeout(quote.timer);
+        heldQuotes.current.clear();
+        liveQuoteGens.current.clear();
+        if (Object.keys(strikeHoldRef.current).length > 0) syncHold({});
+    }
+
+    function releaseHold(index: number, gen: number) {
+        if (!liveQuoteGens.current.has(gen)) return;
+        liveQuoteGens.current.delete(gen);
+        if (strikeHoldRef.current[index] == null) return;
+        const next = { ...strikeHoldRef.current };
+        delete next[index];
+        syncHold(next);
+    }
 
     function underlyingChoices(current: string): string[] {
         const names = [...strategyUnderlyings];
@@ -432,11 +499,11 @@ export default function ManualAdjustmentModal({
         }
     }
 
-    async function resolveDraft(index: number | "new", next: LegDraft) {
+    async function resolveDraft(index: number | "new", next: LegDraft): Promise<LegDraft | null> {
         const gen = ++resolveGen.current;
         const key = index === "new" ? -1 : index;
         const expiry = isoToInstrumentExpiry(next.expiryIso);
-        if (!next.symbol || !expiry || !(next.strike > 0)) return;
+        if (!next.symbol || !expiry || !(next.strike > 0)) return null;
         setResolving((prev) => ({ ...prev, [key]: true }));
         try {
             let found: {
@@ -463,7 +530,7 @@ export default function ManualAdjustmentModal({
                             encodeURIComponent(legExchange)
                     );
                     const data = await res.json();
-                    if (gen !== resolveGen.current) return;
+                    if (gen !== resolveGen.current) return null;
                     if (res.ok && data?.exists) {
                         found = data;
                         usedExchange = typeof data.exchange === "string" && data.exchange ? data.exchange : legExchange;
@@ -471,21 +538,23 @@ export default function ManualAdjustmentModal({
                     }
                     found = data;
                 } catch {
-                    if (gen !== resolveGen.current) return;
+                    if (gen !== resolveGen.current) return null;
                 }
             }
-            if (gen !== resolveGen.current || !mountedRef.current) return;
+            if (gen !== resolveGen.current || !mountedRef.current) return null;
             if (!found?.exists) {
                 alert.error(found?.message || "That contract is not listed.");
-                setEditor((current) => {
-                    if (!current || current.index !== index) return current;
-                    const live = current.draft;
-                    if (live.symbol !== next.symbol || live.expiryIso !== next.expiryIso || live.optionType !== next.optionType || live.strike !== next.strike) {
-                        return current;
-                    }
-                    return { index, draft: { ...live, token: "" } };
-                });
-                return;
+                const current = editorRef.current;
+                if (
+                    current?.index === index &&
+                    current.draft.symbol === next.symbol &&
+                    current.draft.expiryIso === next.expiryIso &&
+                    current.draft.optionType === next.optionType &&
+                    current.draft.strike === next.strike
+                ) {
+                    commitEditor({ index, draft: { ...current.draft, token: "" } });
+                }
+                return null;
             }
             const apiLot = Number(found.lot_size);
             const lot = Number.isFinite(apiLot) && apiLot > 0 ? apiLot : next.lot_size > 0 ? next.lot_size : 1;
@@ -495,39 +564,48 @@ export default function ManualAdjustmentModal({
                 found.instrument_token != null && found.instrument_token !== ""
                     ? String(found.instrument_token)
                     : "";
+            const action = editorRef.current?.index === index ? editorRef.current.draft.action : next.action;
             let quoted: number | null = null;
             try {
-                quoted = token ? limitPriceFromQuote(await quoteForToken(token), next.action) : null;
+                quoted = token ? limitPriceFromQuote(await quoteForToken(token), action) : null;
             } catch {
                 quoted = null;
             }
-            if (gen !== resolveGen.current || !mountedRef.current) return;
-            setEditor((current) => {
-                if (!current || current.index !== index) return current;
-                const live = current.draft;
-                if (live.symbol !== next.symbol || live.expiryIso !== next.expiryIso || live.optionType !== next.optionType) {
-                    return current;
-                }
-                const prevLot = live.lot_size > 0 ? live.lot_size : 1;
-                const lots = Math.max(1, Math.round(live.quantity / prevLot));
-                return {
-                    index,
-                    draft: {
-                        ...live,
-                        exchange: usedExchange,
-                        strike,
-                        token,
-                        lot_size: lot,
-                        quantity: lots * lot,
-                        price: quoted ?? (live.strike === next.strike ? live.price : null),
-                    },
-                };
-            });
+            if (gen !== resolveGen.current || !mountedRef.current) return null;
+            const current = editorRef.current;
+            if (!current || current.index !== index) return null;
+            const live = current.draft;
+            if (live.symbol !== next.symbol || live.expiryIso !== next.expiryIso || live.optionType !== next.optionType || live.strike !== next.strike) {
+                return null;
+            }
+            const prevLot = live.lot_size > 0 ? live.lot_size : 1;
+            const lots = Math.max(1, Math.round(live.quantity / prevLot));
+            const draft: LegDraft = {
+                ...live,
+                exchange: usedExchange,
+                strike,
+                token,
+                lot_size: lot,
+                quantity: lots * lot,
+                price: quoted ?? live.price,
+            };
+            commitEditor({ index, draft });
+            return draft;
         } catch {
             if (gen === resolveGen.current) alert.error("Could not validate the contract.");
+            return null;
         } finally {
             if (gen === resolveGen.current) setResolving((prev) => ({ ...prev, [key]: false }));
         }
+    }
+
+    function trackResolve(index: number | "new", next: LegDraft): Promise<LegDraft | null> {
+        const task = resolveDraft(index, next);
+        resolveInflight.current = task;
+        void task.finally(() => {
+            if (resolveInflight.current === task) resolveInflight.current = null;
+        });
+        return task;
     }
 
     async function loadExpiryChoices(index: number | "new", symbol: string, preferredExchange: string, currentIso: string) {
@@ -541,10 +619,11 @@ export default function ManualAdjustmentModal({
     }
 
     function startEdit(index: number) {
-        const leg = legs[index];
+        clearStrikeQuoteTimer();
+        const leg = legsRef.current[index];
         if (!leg) return;
         const draft = draftFromLeg(leg);
-        setEditor({ index, draft });
+        commitEditor({ index, draft });
         if (!draft.rawInstrument && draft.symbol) {
             setExpiryChoices(draft.expiryIso ? [draft.expiryIso] : []);
             void loadExpiryChoices(index, draft.symbol, draft.exchange, draft.expiryIso);
@@ -554,60 +633,101 @@ export default function ManualAdjustmentModal({
     }
 
     function cancelEdit() {
+        clearStrikeQuoteTimer();
+        const current = editorRef.current;
         resolveGen.current += 1;
-        setEditor(null);
+        if (current) {
+            const key = current.index === "new" ? -1 : current.index;
+            setResolving((prev) => ({ ...prev, [key]: false }));
+        }
+        commitEditor(null);
         setExpiryChoices([]);
     }
 
-    function saveEdit() {
-        if (!editor) return;
-        const { index, draft } = editor;
-        const key = index === "new" ? -1 : index;
-        if (resolving[key]) {
-            alert.error("Still checking that contract.");
-            return;
+    async function saveEdit() {
+        if (savingEdit.current) return;
+        savingEdit.current = true;
+        try {
+            const opened = editorRef.current;
+            if (!opened) return;
+            const index = opened.index;
+            let draft = opened.draft;
+            const requestedStrike = draft.strike;
+
+            if (strikeQuoteTimer.current) {
+                clearStrikeQuoteTimer();
+                const resolved = await trackResolve(index, draft);
+                if (!resolved) {
+                    const live = editorRef.current;
+                    if (live && live.index === index && live.draft.strike !== requestedStrike) {
+                        alert.error("Still checking that contract.");
+                    }
+                    return;
+                }
+                draft = resolved;
+            } else if (resolveInflight.current) {
+                const resolved = await resolveInflight.current;
+                const live = editorRef.current;
+                if (!live || live.index !== index) return;
+                if (
+                    !resolved ||
+                    resolved.strike !== live.draft.strike ||
+                    resolved.symbol !== live.draft.symbol ||
+                    resolved.expiryIso !== live.draft.expiryIso ||
+                    resolved.optionType !== live.draft.optionType
+                ) {
+                    alert.error("Still checking that contract.");
+                    return;
+                }
+                draft = resolved;
+            }
+
+            const hasPrice = draft.price !== null && draft.price !== undefined && draft.price !== 0;
+            const price = hasPrice ? Number(draft.price) : null;
+            if (hasPrice && (!Number.isFinite(price) || (price ?? 0) <= 0)) {
+                alert.error("Price must be empty or a positive number.");
+                return;
+            }
+            const instrument = draftInstrument(draft);
+            if (!instrument || (draft.rawInstrument == null && !draft.token)) {
+                alert.error(draft.rawInstrument == null ? "That contract is not listed." : "Instrument is required.");
+                return;
+            }
+            const saved: AdjustmentLeg = {
+                leg_index: index === "new" ? legsRef.current.length + 1 : legsRef.current[index]?.leg_index ?? index + 1,
+                action: draft.action === "SELL" ? "SELL" : "BUY",
+                instrument,
+                quantity: draft.quantity,
+                price,
+                order_type: "LIMIT",
+                exchange: draft.exchange || "NFO",
+                lot_size: draft.lot_size > 0 ? draft.lot_size : 1,
+                token: draft.token,
+            };
+            if (index === "new") {
+                updateLegs((prev) => [...prev, { ...saved, leg_index: prev.length + 1 }]);
+            } else {
+                updateLegs((prev) => prev.map((leg, i) => (i === index ? { ...leg, ...saved, leg_index: leg.leg_index } : leg)));
+            }
+            cancelEdit();
+        } finally {
+            savingEdit.current = false;
         }
-        const hasPrice = draft.price !== null && draft.price !== undefined && draft.price !== 0;
-        const price = hasPrice ? Number(draft.price) : null;
-        if (hasPrice && (!Number.isFinite(price) || (price ?? 0) <= 0)) {
-            alert.error("Price must be empty (MARKET) or a positive number.");
-            return;
-        }
-        const instrument = draftInstrument(draft);
-        if (!instrument || (draft.rawInstrument == null && !draft.token)) {
-            alert.error(draft.rawInstrument == null ? "That contract is not listed." : "Instrument is required.");
-            return;
-        }
-        const saved: AdjustmentLeg = {
-            leg_index: index === "new" ? legs.length + 1 : legs[index].leg_index,
-            action: draft.action === "SELL" ? "SELL" : "BUY",
-            instrument,
-            quantity: draft.quantity,
-            price,
-            order_type: hasPrice ? "LIMIT" : "MARKET",
-            exchange: draft.exchange || "NFO",
-            lot_size: draft.lot_size > 0 ? draft.lot_size : 1,
-            token: draft.token,
-        };
-        if (index === "new") {
-            setLegs((prev) => [...prev, { ...saved, leg_index: prev.length + 1 }]);
-        } else {
-            setLegs((prev) => prev.map((leg, i) => (i === index ? { ...leg, ...saved, leg_index: leg.leg_index } : leg)));
-        }
-        cancelEdit();
     }
 
     function patchDraft(patch: Partial<LegDraft>, resolve: boolean) {
         const current = editorRef.current;
         if (!current) return;
+        if (resolve) clearStrikeQuoteTimer();
         const next: LegDraft = { ...current.draft, ...patch };
-        setEditor({ index: current.index, draft: next });
-        if (resolve && next.rawInstrument == null) void resolveDraft(current.index, next);
+        commitEditor({ index: current.index, draft: next });
+        if (resolve && next.rawInstrument == null) void trackResolve(current.index, next);
     }
 
     async function onUnderlyingChange(symbol: string) {
         const current = editorRef.current;
         if (!current || current.draft.rawInstrument != null) return;
+        clearStrikeQuoteTimer();
         const { expiries, exchange: resolvedExchange } = await expiriesFor(symbol, current.draft.exchange);
         if (!mountedRef.current || editorRef.current?.index !== current.index) return;
         const live = editorRef.current.draft;
@@ -627,8 +747,8 @@ export default function ManualAdjustmentModal({
             token: "",
             price: null,
         };
-        setEditor({ index: current.index, draft: next });
-        if (next.expiryIso && next.strike > 0) void resolveDraft(current.index, next);
+        commitEditor({ index: current.index, draft: next });
+        if (next.expiryIso && next.strike > 0) void trackResolve(current.index, next);
         else alert.error(`No listed expiry for ${symbol}.`);
     }
 
@@ -642,12 +762,26 @@ export default function ManualAdjustmentModal({
 
     function stepDraftStrike(direction: 1 | -1) {
         const current = editorRef.current;
-        if (!current) return;
+        if (!current || current.draft.rawInstrument != null) return;
         const step = strikeSteps[current.draft.symbol];
         if (typeof step !== "number") return;
         const strike = addStrike(current.draft.strike, step, direction);
         if (strike == null) return;
-        patchDraft({ strike, token: "" }, true);
+        resolveGen.current += 1;
+        const index = current.index;
+        const key = index === "new" ? -1 : index;
+        setResolving((prev) => ({ ...prev, [key]: false }));
+        const next: LegDraft = { ...current.draft, strike, token: "", price: null };
+        commitEditor({ index, draft: next });
+        if (strikeQuoteTimer.current) clearTimeout(strikeQuoteTimer.current);
+        setDraftQuotePending(true);
+        strikeQuoteTimer.current = setTimeout(() => {
+            strikeQuoteTimer.current = null;
+            setDraftQuotePending(false);
+            const live = editorRef.current;
+            if (!live || live.index !== index || live.draft.strike !== strike || live.draft.symbol !== next.symbol) return;
+            void trackResolve(index, live.draft);
+        }, STRIKE_QUOTE_DELAY_MS);
     }
 
     function setDraftLots(lots: number) {
@@ -655,7 +789,7 @@ export default function ManualAdjustmentModal({
         if (!current) return;
         const nextLots = Math.max(1, Math.round(lots));
         const lot = current.draft.lot_size > 0 ? current.draft.lot_size : 1;
-        setEditor({ index: current.index, draft: { ...current.draft, quantity: nextLots * lot } });
+        commitEditor({ index: current.index, draft: { ...current.draft, quantity: nextLots * lot } });
     }
 
     async function startAdd() {
@@ -690,8 +824,8 @@ export default function ManualAdjustmentModal({
                 exchange: resolvedExchange,
             };
             setExpiryChoices(expiries);
-            setEditor({ index: "new", draft });
-            void resolveDraft("new", draft);
+            commitEditor({ index: "new", draft });
+            void trackResolve("new", draft);
         } finally {
             if (mountedRef.current) setPreparingAdd(false);
         }
@@ -699,25 +833,62 @@ export default function ManualAdjustmentModal({
 
     function setLots(index: number, lots: number) {
         const nextLots = Math.max(1, Math.round(lots));
-        setLegs((prev) =>
+        updateLegs((prev) =>
             prev.map((leg, i) =>
                 i === index ? { ...leg, quantity: nextLots * lotSizeOf(leg) } : leg
             )
         );
     }
 
-    async function retargetLeg(index: number, nextStrike: number, nextOption: "CE" | "PE") {
-        if (resolvingRef.current.has(index)) return;
-        const leg = legs[index];
-        if (!leg) return;
+    function armHeldQuote(index: number, strike: number, optionType: "CE" | "PE") {
+        const existing = heldQuotes.current.get(index);
+        if (existing) {
+            clearTimeout(existing.timer);
+            liveQuoteGens.current.delete(existing.gen);
+        }
+        const gen = ++quoteGenSeq.current;
+        liveQuoteGens.current.add(gen);
+        const timer = setTimeout(() => {
+            const current = heldQuotes.current.get(index);
+            if (current?.gen !== gen) return;
+            heldQuotes.current.delete(index);
+            void retargetLeg(index, strike, optionType, gen);
+        }, STRIKE_QUOTE_DELAY_MS);
+        heldQuotes.current.set(index, { index, strike, optionType, gen, timer });
+    }
+
+    function stepHeldStrike(index: number, direction: 1 | -1, symbol: string, optionType: "CE" | "PE", listedStrike: number) {
+        const step = strikeSteps[symbol];
+        if (typeof step !== "number") return;
+        const base = strikeHoldRef.current[index] ?? listedStrike;
+        const next = addStrike(base, step, direction);
+        if (next == null) return;
+        syncHold({ ...strikeHoldRef.current, [index]: next });
+        armHeldQuote(index, next, optionType);
+    }
+
+    async function retargetLeg(index: number, nextStrike: number, nextOption: "CE" | "PE", gen: number) {
+        if (!liveQuoteGens.current.has(gen)) return;
+        const leg = legsRef.current[index];
+        if (!leg) {
+            releaseHold(index, gen);
+            return;
+        }
         const parsed = parseInstrument(leg.instrument);
-        if (!parsed) return;
-        if (parsed.strike === nextStrike && parsed.optionType === nextOption) return;
+        if (!parsed) {
+            releaseHold(index, gen);
+            return;
+        }
+        if (parsed.strike === nextStrike && parsed.optionType === nextOption) {
+            releaseHold(index, gen);
+            return;
+        }
 
         resolvingRef.current.add(index);
+        legInflightGen.current.set(index, gen);
         setResolving((prev) => ({ ...prev, [index]: true }));
         try {
-            const exchange = leg.exchange || "NFO";
+            const legExchange = leg.exchange || "NFO";
             const res = await authFetch(
                 "market/instruments/validate?security=" +
                     encodeURIComponent(parsed.symbol) +
@@ -728,67 +899,82 @@ export default function ManualAdjustmentModal({
                     "&option=" +
                     nextOption +
                     "&exchange=" +
-                    encodeURIComponent(exchange)
+                    encodeURIComponent(legExchange)
             );
             const data = await res.json();
+            if (!liveQuoteGens.current.has(gen)) return;
             if (!res.ok || !data?.exists) {
                 alert.error(data?.message || "That contract is not listed.");
+                releaseHold(index, gen);
                 return;
             }
+            const current = legsRef.current[index] ?? leg;
             const apiLot = Number(data.lot_size);
-            const lot = Number.isFinite(apiLot) && apiLot > 0 ? apiLot : lotSizeOf(leg);
-            const lots = Math.max(1, Math.round(leg.quantity / lotSizeOf(leg)));
+            const lot = Number.isFinite(apiLot) && apiLot > 0 ? apiLot : lotSizeOf(current);
             const listedStrike = Number(data.strike);
             const strike = Number.isFinite(listedStrike) ? listedStrike : nextStrike;
             const token =
                 data.instrument_token != null && data.instrument_token !== ""
                     ? String(data.instrument_token)
-                    : leg.token;
+                    : current.token;
             let quoted: number | null = null;
             try {
-                quoted = limitPriceFromQuote(await quoteForToken(token), leg.action);
+                quoted = limitPriceFromQuote(await quoteForToken(token), current.action);
             } catch {
-                // Strike change still stands if the quote is unavailable.
+                quoted = null;
             }
-            const price = quoted ?? leg.price;
-            const orderType = quoted != null ? "LIMIT" : leg.order_type;
-            setLegs((prev) =>
-                prev.map((row, i) =>
-                    i === index
-                        ? {
-                              ...row,
-                              instrument: buildInstrument(parsed, strike, nextOption),
-                              token,
-                              lot_size: lot,
-                              quantity: lots * lot,
-                              price,
-                              order_type: orderType,
-                          }
-                        : row
-                )
+            if (!liveQuoteGens.current.has(gen)) return;
+            const latest = legsRef.current[index] ?? current;
+            const price = quoted ?? latest.price;
+            updateLegs((prev) =>
+                prev.map((row, i) => {
+                    if (i !== index) return row;
+                    const rowParsed = parseInstrument(row.instrument) ?? parsed;
+                    const lots = Math.max(1, Math.round(row.quantity / lotSizeOf(row)));
+                    return {
+                        ...row,
+                        instrument: buildInstrument(rowParsed, strike, nextOption),
+                        token,
+                        lot_size: lot,
+                        quantity: lots * lot,
+                        price,
+                        order_type: "LIMIT",
+                    };
+                })
             );
+            releaseHold(index, gen);
         } catch {
-            alert.error("Could not validate the contract.");
+            if (liveQuoteGens.current.has(gen)) {
+                alert.error("Could not validate the contract.");
+                releaseHold(index, gen);
+            }
         } finally {
             resolvingRef.current.delete(index);
-            setResolving((prev) => ({ ...prev, [index]: false }));
+            if (legInflightGen.current.get(index) === gen) {
+                legInflightGen.current.delete(index);
+                setResolving((prev) => ({ ...prev, [index]: false }));
+            }
         }
     }
 
     function removeLeg(index: number) {
-        setLegs((prev) => {
+        cancelHeldStrikes();
+        updateLegs((prev) => {
             const updated = prev.filter((_, i) => i !== index);
             return updated.map((l, i) => ({ ...l, leg_index: i + 1 }));
         });
-        setEditor((current) => {
-            if (!current || current.index === "new") return current;
-            if (current.index === index) return null;
-            return current.index > index ? { ...current, index: current.index - 1 } : current;
-        });
+        const current = editorRef.current;
+        if (!current || current.index === "new") return;
+        if (current.index === index) commitEditor(null);
+        else if (current.index > index) commitEditor({ ...current, index: current.index - 1 });
     }
 
     async function handleSubmit() {
-        if (legs.length === 0) {
+        if (Object.keys(strikeHoldRef.current).length > 0 || heldQuotes.current.size > 0) {
+            alert.error("Still checking a strike price.");
+            return;
+        }
+        if (legsRef.current.length === 0) {
             alert.error("Please add at least one leg before submitting.");
             return;
         }
@@ -801,7 +987,7 @@ export default function ManualAdjustmentModal({
                 is_active: true,
                 auto_trade: autoTrade,
                 require_entry_spread: requireEntrySpread,
-                legs,
+                legs: legsRef.current.map((leg) => ({ ...leg, order_type: "LIMIT" })),
             };
 
             const res = await authFetch(`strategies/${strategyId}/push-allocate-adjustment/`, {
@@ -863,7 +1049,11 @@ export default function ManualAdjustmentModal({
                         <label className="label"><span className="label-text">Exchange</span></label>
                         <select
                             value={exchange}
-                            onChange={(e) => { setExchange(e.target.value); setEditor(null); }}
+                            onChange={(e) => {
+                                setExchange(e.target.value);
+                                clearStrikeQuoteTimer();
+                                commitEditor(null);
+                            }}
                             className="select select-bordered w-full"
                             disabled={formOpen}
                         >
@@ -966,7 +1156,7 @@ export default function ManualAdjustmentModal({
                                                     instrument: draftInstrument(draft),
                                                     quantity: draft.quantity,
                                                     price: draft.price,
-                                                    order_type: draft.price ? "LIMIT" : "MARKET",
+                                                    order_type: "LIMIT",
                                                     exchange: draft.exchange,
                                                     lot_size: draft.lot_size,
                                                     token: draft.token,
@@ -979,6 +1169,8 @@ export default function ManualAdjustmentModal({
                                         const { leg, draft, resolveKey } = row;
                                         const isEditing = draft !== null;
                                         const rowBusy = resolving[resolveKey] === true;
+                                        const heldStrike = !isEditing && row.index !== "new" ? strikeHold[row.index] : undefined;
+                                        const pricePending = isEditing ? draftQuotePending || rowBusy : heldStrike != null || rowBusy;
                                         return (
                                         <tr key={row.key} className={isEditing ? "bg-primary/5" : undefined}>
                                             <td className="font-mono">{row.label}</td>
@@ -1011,13 +1203,11 @@ export default function ManualAdjustmentModal({
                                                     (() => {
                                                         const step = strikeSteps[draft.symbol];
                                                         const stepKnown = typeof step === "number";
-                                                        const stepTitle = rowBusy
-                                                            ? "Checking contract"
-                                                            : stepKnown
-                                                              ? `Move strike by ${step}`
-                                                              : step === null
-                                                                ? `No strike step for ${draft.symbol}`
-                                                                : "Loading strike step";
+                                                        const stepTitle = stepKnown
+                                                            ? `Move strike by ${step}. Price updates when you stop.`
+                                                            : step === null
+                                                              ? `No strike step for ${draft.symbol}`
+                                                              : "Loading strike step";
                                                         return (
                                                             <div className="flex min-w-72 flex-col gap-1">
                                                                 <div className="flex items-center gap-1">
@@ -1051,7 +1241,7 @@ export default function ManualAdjustmentModal({
                                                                         className="btn btn-ghost btn-xs btn-square"
                                                                         aria-label="Decrease strike"
                                                                         title={stepTitle}
-                                                                        disabled={!stepKnown || rowBusy || submitting}
+                                                                        disabled={!stepKnown || submitting}
                                                                         onClick={() => stepDraftStrike(-1)}
                                                                     >
                                                                         <Minus size={12} />
@@ -1074,7 +1264,7 @@ export default function ManualAdjustmentModal({
                                                                         className="btn btn-ghost btn-xs btn-square"
                                                                         aria-label="Increase strike"
                                                                         title={stepTitle}
-                                                                        disabled={!stepKnown || rowBusy || submitting}
+                                                                        disabled={!stepKnown || submitting}
                                                                         onClick={() => stepDraftStrike(1)}
                                                                     >
                                                                         <Plus size={12} />
@@ -1089,14 +1279,13 @@ export default function ManualAdjustmentModal({
                                                         if (!parsed) return leg.instrument;
                                                         const step = strikeSteps[parsed.symbol];
                                                         const stepKnown = typeof step === "number";
-                                                        const stepTitle = rowBusy
-                                                            ? "Checking contract"
-                                                            : stepKnown
-                                                              ? `Move strike by ${step}`
-                                                              : step === null
-                                                                ? `No strike step for ${parsed.symbol}`
-                                                                : "Loading strike step";
+                                                        const stepTitle = stepKnown
+                                                            ? `Move strike by ${step}. Price updates when you stop.`
+                                                            : step === null
+                                                              ? `No strike step for ${parsed.symbol}`
+                                                              : "Loading strike step";
                                                         const strikeLocked = formOpen || submitting;
+                                                        const shownStrike = heldStrike ?? parsed.strike;
                                                         return (
                                                             <div className="flex min-w-64 flex-col gap-1">
                                                                 <span className="text-[10px] text-base-content/60">
@@ -1110,28 +1299,26 @@ export default function ManualAdjustmentModal({
                                                                         className="btn btn-ghost btn-xs btn-square"
                                                                         aria-label="Decrease strike"
                                                                         title={stepTitle}
-                                                                        disabled={!stepKnown || rowBusy || strikeLocked}
+                                                                        disabled={!stepKnown || strikeLocked}
                                                                         onClick={() => {
-                                                                            if (typeof step !== "number" || row.index === "new") return;
-                                                                            const next = addStrike(parsed.strike, step, -1);
-                                                                            if (next != null) void retargetLeg(row.index, next, parsed.optionType);
+                                                                            if (row.index === "new") return;
+                                                                            stepHeldStrike(row.index, -1, parsed.symbol, parsed.optionType, parsed.strike);
                                                                         }}
                                                                     >
                                                                         <Minus size={12} />
                                                                     </button>
                                                                     <span className="min-w-16 text-center tabular-nums">
-                                                                        {formatStrike(parsed.strike)} {parsed.optionType}
+                                                                        {formatStrike(shownStrike)} {parsed.optionType}
                                                                     </span>
                                                                     <button
                                                                         type="button"
                                                                         className="btn btn-ghost btn-xs btn-square"
                                                                         aria-label="Increase strike"
                                                                         title={stepTitle}
-                                                                        disabled={!stepKnown || rowBusy || strikeLocked}
+                                                                        disabled={!stepKnown || strikeLocked}
                                                                         onClick={() => {
-                                                                            if (typeof step !== "number" || row.index === "new") return;
-                                                                            const next = addStrike(parsed.strike, step, 1);
-                                                                            if (next != null) void retargetLeg(row.index, next, parsed.optionType);
+                                                                            if (row.index === "new") return;
+                                                                            stepHeldStrike(row.index, 1, parsed.symbol, parsed.optionType, parsed.strike);
                                                                         }}
                                                                     >
                                                                         <Plus size={12} />
@@ -1209,8 +1396,9 @@ export default function ManualAdjustmentModal({
                                                         min={0}
                                                         step="0.05"
                                                         className="input input-bordered input-xs w-24"
-                                                        placeholder="MKT"
+                                                        placeholder={pricePending ? "…" : ""}
                                                         value={draft.price ?? ""}
+                                                        disabled={pricePending || submitting}
                                                         onChange={(e) =>
                                                             patchDraft({
                                                                 price:
@@ -1220,18 +1408,14 @@ export default function ManualAdjustmentModal({
                                                             }, false)
                                                         }
                                                     />
+                                                ) : pricePending ? (
+                                                    "…"
                                                 ) : (
                                                     leg.price ?? "—"
                                                 )}
                                             </td>
                                             <td>
-                                                <span className="badge badge-outline badge-xs">
-                                                    {isEditing && draft
-                                                        ? draft.price
-                                                            ? "LIMIT"
-                                                            : "MARKET"
-                                                        : leg.order_type}
-                                                </span>
+                                                <span className="badge badge-outline badge-xs">LIMIT</span>
                                             </td>
                                             <td className="text-xs">{isEditing && draft ? draft.exchange : leg.exchange}</td>
                                             <td>
@@ -1242,8 +1426,7 @@ export default function ManualAdjustmentModal({
                                                                 type="button"
                                                                 onClick={saveEdit}
                                                                 className="btn btn-ghost btn-xs text-success"
-                                                                title="Save leg"
-                                                                disabled={rowBusy}
+                                                                title={pricePending ? "Check price and save" : "Save leg"}
                                                             >
                                                                 <Check size={12} />
                                                             </button>
@@ -1263,8 +1446,8 @@ export default function ManualAdjustmentModal({
                                                                 if (row.index !== "new") startEdit(row.index);
                                                             }}
                                                             className="btn btn-ghost btn-xs"
-                                                            title="Edit leg"
-                                                            disabled={formOpen}
+                                                            title={pricePending ? "Wait for the strike price" : "Edit leg"}
+                                                            disabled={formOpen || pricePending}
                                                         >
                                                             <Pencil size={12} />
                                                         </button>
@@ -1305,7 +1488,8 @@ export default function ManualAdjustmentModal({
                     </button>
                     <button
                         onClick={handleSubmit}
-                        disabled={submitting || legs.length === 0 || formOpen}
+                        disabled={submitting || legs.length === 0 || formOpen || Object.keys(strikeHold).length > 0}
+                        title={Object.keys(strikeHold).length > 0 ? "Waiting for the strike price" : undefined}
                         className="btn btn-primary"
                     >
                         {submitting
