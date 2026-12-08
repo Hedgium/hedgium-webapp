@@ -492,10 +492,15 @@ export default function TraderStrategiesView() {
                     const displayPnl = showLivePnl
                       ? livePnlRow.live_pnl
                       : toNum(strategy.pnl_total);
-                    const spotSource =
+                    const wsSpots = livePnlRow?.spots;
+                    const restSpots =
                       liveSpots && Object.keys(liveSpots).length > 0
                         ? liveSpots
                         : strategy.greek_spot_by_underlying;
+                    const spotSource =
+                      wsSpots && Object.keys(wsSpots).length > 0
+                        ? { ...(restSpots ?? {}), ...wsSpots }
+                        : restSpots;
                     const oneDayVar =
                       strategy.margin_updated_at != null
                         ? oneDayVarFromSpan(
@@ -736,7 +741,7 @@ export default function TraderStrategiesView() {
                                 )}`}
                               >
                                 {displayPnl != null
-                                  ? formatMoneyIN(displayPnl)
+                                  ? formatMoneyIN(displayPnl, { decimals: 0 })
                                   : "—"}
                               </span>
                               <PremiumNotionalInfo
@@ -834,7 +839,7 @@ export default function TraderStrategiesView() {
                               )}`}
                             >
                               {toNum(strategy.wpnl_total) != null
-                                ? formatMoneyIN(toNum(strategy.wpnl_total)!)
+                                ? formatMoneyIN(toNum(strategy.wpnl_total)!, { decimals: 0 })
                                 : "—"}
                             </span>
                             <span
@@ -843,7 +848,7 @@ export default function TraderStrategiesView() {
                               )}`}
                             >
                               {toNum(strategy.mid_wpnl_total) != null
-                                ? formatMoneyIN(toNum(strategy.mid_wpnl_total)!)
+                                ? formatMoneyIN(toNum(strategy.mid_wpnl_total)!, { decimals: 0 })
                                 : "—"}
                             </span>
                             <span className="text-[10px] tabular-nums text-base-content/60">

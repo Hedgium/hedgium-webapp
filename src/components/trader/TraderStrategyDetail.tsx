@@ -178,10 +178,10 @@ function SpotSnapshotsModal({
                       </td>
                       <td className="font-medium">{row.underlying}</td>
                       <td className="text-right tabular-nums">
-                        {toNum(row.spot_price) != null ? toNum(row.spot_price)!.toFixed(2) : "—"}
+                        {toNum(row.spot_price) != null ? toNum(row.spot_price)!.toFixed(1) : "—"}
                       </td>
                       <td className="text-right tabular-nums">
-                        {toNum(row.quoted_spot) != null ? toNum(row.quoted_spot)!.toFixed(2) : "—"}
+                        {toNum(row.quoted_spot) != null ? toNum(row.quoted_spot)!.toFixed(1) : "—"}
                       </td>
                       <td className="text-right tabular-nums">
                         {toNum(row.future_price) != null ? toNum(row.future_price)!.toFixed(2) : "—"}
@@ -344,7 +344,7 @@ export default function TraderStrategyDetailModal({
       .map((s) => {
         const spot = toNum(s.spot_price);
         const fut = toNum(s.future_price);
-        const parts = [s.underlying, spot != null ? spot.toFixed(2) : "—"];
+        const parts = [s.underlying, spot != null ? spot.toFixed(1) : "—"];
         if (fut != null) parts.push(`F ${fut.toFixed(2)}`);
         return parts.join(" ");
       })

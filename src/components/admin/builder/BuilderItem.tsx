@@ -33,7 +33,7 @@ function formatSpotMap(spot: Record<string, number> | null | undefined): string 
     if (!spot || typeof spot !== 'object') return null;
     const parts = Object.entries(spot)
         .filter(([, v]) => v != null && Number.isFinite(Number(v)))
-        .map(([sym, v]) => `${sym} ${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+        .map(([sym, v]) => `${sym} ${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`);
     return parts.length ? parts.join(' · ') : null;
 }
 

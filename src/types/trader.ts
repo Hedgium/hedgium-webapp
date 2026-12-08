@@ -245,6 +245,8 @@ export interface LivePnlRow {
   snapshot_pnl: number;
   snapshot_at: string | null;
   partial: boolean;
+  /** Live underlying LTP by symbol, from Redis ticks on the same socket. */
+  spots?: Record<string, number>;
 }
 
 export interface LivePnlMessage {

@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useTickStream } from "@/hooks/useTickStream";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuthStore } from "@/store/authStore";
+import { backendWsAuthority } from "@/lib/backendHost";
 import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
 import { authFetch } from "@/utils/api";
 
-const NIFTY = { name: "NIFTY", token: 256265, mode: "FULL" as const };
-const POLLING_INTERVAL_MS = 60_000;
-const WS_STABLE_GRACE_MS = 10_000;
+const NIFTY = { name: "NIFTY", token: 256265 };
+const POLLING_INTERVAL_MS = 5_000;
 
 type QuotePayload = {
   last_price?: number;
@@ -18,32 +18,25 @@ type QuotePayload = {
   instrument_token?: number;
 };
 
+type NiftyMessage = {
+  type?: string;
+  last_price?: number;
+  close?: number | null;
+};
+
 export default function TraderNiftyStrip() {
+  const { accessToken } = useAuthStore();
   const [price, setPrice] = useState<number | null>(null);
   const [changePercent, setChangePercent] = useState<number | null>(null);
-  const [isWsStable, setIsWsStable] = useState(false);
+  const [socketLive, setSocketLive] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
 
-  const { ticks, isConnected } = useTickStream([
-    { token: NIFTY.token, mode: NIFTY.mode },
-  ]);
-
-  useEffect(() => {
-    if (!isConnected) {
-      setIsWsStable(false);
-      return;
-    }
-    const timer = setTimeout(() => setIsWsStable(true), WS_STABLE_GRACE_MS);
-    return () => clearTimeout(timer);
-  }, [isConnected]);
-
-  const applyQuote = (value: number, prevClose: number | null | undefined) => {
+  const applyQuote = useCallback((value: number, prevClose: number | null | undefined) => {
     setPrice(value);
     if (typeof prevClose === "number" && prevClose !== 0) {
       setChangePercent(((value - prevClose) / prevClose) * 100);
-    } else {
-      setChangePercent(null);
     }
-  };
+  }, []);
 
   const fetchFromApi = useCallback(async () => {
     try {
@@ -65,26 +58,77 @@ export default function TraderNiftyStrip() {
     } catch (error) {
       console.error("NIFTY quote fetch failed:", error);
     }
-  }, []);
+  }, [applyQuote]);
 
   useVisibilityAwareInterval(fetchFromApi, POLLING_INTERVAL_MS, {
-    enabled: !isWsStable,
+    enabled: !socketLive,
     runImmediately: true,
   });
 
   useEffect(() => {
-    if (!isWsStable) return;
-    const tick = ticks[NIFTY.token];
-    if (!tick?.last_price) return;
-    applyQuote(tick.last_price, tick.ohlc?.close);
-  }, [ticks, isWsStable]);
+    if (!accessToken) return;
+
+    let shouldReconnect = true;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const connect = () => {
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      const wsUrl = `${protocol}://${backendWsAuthority()}/ws/trader/nifty/?token=${accessToken}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+      const isCurrent = () => wsRef.current === ws;
+
+      ws.onopen = () => {
+        if (!isCurrent()) return;
+        attempts = 0;
+      };
+
+      ws.onmessage = (event) => {
+        if (!isCurrent()) return;
+        try {
+          const data = JSON.parse(event.data) as NiftyMessage;
+          if (data?.type !== "nifty" || typeof data.last_price !== "number") return;
+          setSocketLive(true);
+          applyQuote(data.last_price, data.close);
+        } catch (error) {
+          console.error("NIFTY spot parse error", error);
+        }
+      };
+
+      ws.onerror = () => {
+        if (!isCurrent()) return;
+        setSocketLive(false);
+      };
+
+      ws.onclose = () => {
+        if (!isCurrent()) return;
+        setSocketLive(false);
+        wsRef.current = null;
+        if (!shouldReconnect) return;
+        const delay = Math.min(1000 * 2 ** attempts, 30000);
+        attempts += 1;
+        reconnectTimer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+
+    return () => {
+      shouldReconnect = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws?.close();
+    };
+  }, [accessToken, applyQuote]);
 
   const up = (changePercent ?? 0) >= 0;
   const priceText =
     price != null
       ? price.toLocaleString("en-IN", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
         })
       : "—";
   const pctText =

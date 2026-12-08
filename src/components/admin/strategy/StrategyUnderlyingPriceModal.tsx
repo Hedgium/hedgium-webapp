@@ -59,8 +59,8 @@ function formatAxisTime(iso: string): string {
 
 function formatPrice(n: number): string {
   return n.toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
   });
 }
 

@@ -586,7 +586,7 @@ export default function StrategyDetailPage() {
                       [
                         formatDateTimeMinutes(s.captured_at),
                         toNum(s.quoted_spot) != null
-                          ? `Quoted cash ${toNum(s.quoted_spot)!.toFixed(2)}`
+                          ? `Quoted cash ${toNum(s.quoted_spot)!.toFixed(1)}`
                           : null,
                       ]
                         .filter(Boolean)
@@ -595,7 +595,7 @@ export default function StrategyDetailPage() {
                   >
                     <span className="font-semibold text-base-content/90">{s.underlying}</span>
                     <span className="tabular-nums font-medium">
-                      {toNum(s.spot_price) != null ? toNum(s.spot_price)!.toFixed(2) : "—"}
+                      {toNum(s.spot_price) != null ? toNum(s.spot_price)!.toFixed(1) : "—"}
                     </span>
                     <span
                       className="tabular-nums text-base-content/70"
@@ -688,12 +688,12 @@ export default function StrategyDetailPage() {
                         <td className="font-medium">{row.underlying}</td>
                         <td className="text-right tabular-nums">
                           {toNum(row.spot_price) != null
-                            ? toNum(row.spot_price)!.toFixed(2)
+                            ? toNum(row.spot_price)!.toFixed(1)
                             : "—"}
                         </td>
                         <td className="text-right tabular-nums">
                           {toNum(row.quoted_spot) != null
-                            ? toNum(row.quoted_spot)!.toFixed(2)
+                            ? toNum(row.quoted_spot)!.toFixed(1)
                             : "—"}
                         </td>
                         <td className="text-right tabular-nums">

@@ -1134,7 +1134,7 @@ export default function TradeCycles({
         <Suspense
           fallback={
             <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/40 p-4">
-              <div className="flex max-h-[88vh] w-11/12 max-w-4xl flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100">
+              <div className="flex max-h-[88vh] w-11/12 max-w-7xl flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100">
                 <div className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
                   <div className="h-5 w-40 animate-pulse rounded bg-base-300/70" />
                 </div>
