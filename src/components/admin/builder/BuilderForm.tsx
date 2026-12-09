@@ -166,6 +166,14 @@ const reactSelectStyles: StylesConfig<UnderlyingOption> = {
     input: (base) => ({ ...base, color: 'var(--color-base-content)' }),
 };
 
+/** Fallback when system config has not loaded yet. Matches seeded SystemConfig. */
+const ADJUSTMENT_DEFAULTS = {
+    spot_dev_pct_min: -1,
+    spot_dev_pct_max: 1,
+    shift_strike_distance_itm: 0.5,
+    sell_exposure_limit_lacs: 30,
+};
+
 interface BuilderFormProps {
     initialData?: StrategyBuilder;
     onSubmit: (data: StrategyBuilderCreate | StrategyBuilderUpdate) => void | Promise<void>;
@@ -203,15 +211,15 @@ export default function BuilderForm({
         supergroup_ids: [],
         delta_band_min: -25,
         delta_band_max: 25,
-        spot_dev_pct_min: -0.6,
-        spot_dev_pct_max: 0.6,
+        spot_dev_pct_min: ADJUSTMENT_DEFAULTS.spot_dev_pct_min,
+        spot_dev_pct_max: ADJUSTMENT_DEFAULTS.spot_dev_pct_max,
         num_lots_delta_band_adjust: 2,
         adjustment_strike_distance: 1,
         shift_enabled: true,
         compulsory_shift_enabled: false,
-        shift_strike_distance_itm: 2,
+        shift_strike_distance_itm: ADJUSTMENT_DEFAULTS.shift_strike_distance_itm,
         shift_strike_distance_otm: 5,
-        sell_exposure_limit_lacs: 50,
+        sell_exposure_limit_lacs: ADJUSTMENT_DEFAULTS.sell_exposure_limit_lacs,
     });
     const [supergroups, setSupergroups] = useState<SuperGroup[]>([]);
     const [loadingSupergroups, setLoadingSupergroups] = useState(false);
@@ -350,6 +358,35 @@ export default function BuilderForm({
                         : Number(initialData.sell_exposure_limit_lacs),
             });
         }
+    }, [initialData]);
+
+    useEffect(() => {
+        if (initialData) return;
+        let cancelled = false;
+        const loadAdjustmentDefaults = async () => {
+            try {
+                const response = await authFetch('builder/adjustment-defaults/');
+                if (!response.ok || cancelled) return;
+                const data = await response.json();
+                setFormData((prev) => {
+                    const next = { ...prev };
+                    (Object.keys(ADJUSTMENT_DEFAULTS) as (keyof typeof ADJUSTMENT_DEFAULTS)[]).forEach((field) => {
+                        const configured = Number(data[field]);
+                        if (!Number.isFinite(configured)) return;
+                        if (prev[field] === ADJUSTMENT_DEFAULTS[field]) {
+                            next[field] = configured;
+                        }
+                    });
+                    return next;
+                });
+            } catch (error) {
+                console.error('Error fetching adjustment defaults:', error);
+            }
+        };
+        void loadAdjustmentDefaults();
+        return () => {
+            cancelled = true;
+        };
     }, [initialData]);
 
     useEffect(() => {
