@@ -46,7 +46,6 @@ type PnlSummary = {
 };
 
 type LiveMargin = {
-  available_total: number;
   available_cash: number;
   utilised_total: number;
   net: number;
@@ -169,7 +168,7 @@ function sortValue(row: ClientPnlRow, key: SortKey): number | string | null {
     case "e2Month":
       return row.engine2?.pnl ?? null;
     case "availableMargin":
-      return row.margin?.available_total ?? null;
+      return availableMarginValue(row.margin);
   }
 }
 
@@ -327,6 +326,12 @@ function totalAcCashAddend(margin: LiveMargin | null | undefined): number | null
   return Number(addend);
 }
 
+/** Free margin the broker will still let you use. Same figure as the live profile header. */
+function availableMarginValue(margin: LiveMargin | null | undefined): number | null {
+  if (!margin || margin.net == null || Number.isNaN(Number(margin.net))) return null;
+  return Number(margin.net);
+}
+
 async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
@@ -411,7 +416,6 @@ async function fetchRowMetrics(
     const marginData = await marginRes.value.json();
     if (marginData.status === "success") {
       margin = {
-        available_total: marginData.available_total,
         available_cash: marginData.available_cash,
         utilised_total: marginData.utilised_total,
         net: marginData.net,
@@ -514,8 +518,9 @@ function computeTotals(rows: ClientPnlRow[]): ClientPnlTotals {
       totals.e2MonthCharges += row.engine2.charges ?? 0;
       included = true;
     }
-    if (row.margin?.available_total != null) {
-      totals.availableMargin += row.margin.available_total;
+    const availableMargin = availableMarginValue(row.margin);
+    if (availableMargin != null) {
+      totals.availableMargin += availableMargin;
       included = true;
     }
     if (row.margin?.utilised_total != null) {
@@ -1234,7 +1239,7 @@ export default function AdminClientPnlPage() {
                     </span>
                   </td>
                   <td className="text-right tabular-nums">
-                    {row.status === "loading" ? "…" : formatCell(row.margin?.available_total ?? null)}
+                    {row.status === "loading" ? "…" : formatCell(availableMarginValue(row.margin))}
                   </td>
                   <td className="text-right tabular-nums">
                     {row.status === "loading" ? "…" : formatCell(row.margin?.utilised_total ?? null)}

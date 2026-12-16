@@ -3,9 +3,13 @@
 import { authFetch } from "@/utils/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useAlert from "@/hooks/useAlert";
-import type { BrokerProxyPool, BrokerProxyPoolBroker } from "@/types/brokerProxyPool";
+import type {
+  BrokerProxyPool,
+  BrokerProxyPoolBroker,
+  BrokerProxyPoolCheck,
+} from "@/types/brokerProxyPool";
 import { BROKER_PROXY_POOL_BROKERS } from "@/types/brokerProxyPool";
-import { Network, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { CircleCheck, Network, Pencil, Plus, Search, Trash2 } from "lucide-react";
 
 type ProfileOption = { id: number; label: string; broker_name: string };
 
@@ -20,6 +24,8 @@ export default function AdminProxyPoolPage() {
   const [editing, setEditing] = useState<BrokerProxyPool | null>(null);
   const [saving, setSaving] = useState(false);
   const [profileOptions, setProfileOptions] = useState<ProfileOption[]>([]);
+  const [checkingIds, setCheckingIds] = useState<number[]>([]);
+  const [checks, setChecks] = useState<Record<number, BrokerProxyPoolCheck>>({});
 
   const [brokerName, setBrokerName] = useState<BrokerProxyPoolBroker>("SHOONYA");
   const [ipAddress, setIpAddress] = useState("");
@@ -263,6 +269,60 @@ export default function AdminProxyPoolPage() {
     if (nextPage) void fetchRows(nextPage);
   };
 
+  const handleCheck = async (row: BrokerProxyPool) => {
+    setCheckingIds((prev) => (prev.includes(row.id) ? prev : [...prev, row.id]));
+    try {
+      const res = await authFetch(`profiles/broker-proxy-pool/${row.id}/check/`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<BrokerProxyPoolCheck> & {
+        detail?: string;
+      };
+      if (!res.ok) {
+        const detail = data.detail || "Proxy check failed";
+        setChecks((prev) => ({
+          ...prev,
+          [row.id]: {
+            ok: false,
+            observed_ip: null,
+            expected_ip: row.ip_address || "",
+            detail,
+          },
+        }));
+        alert.error(detail);
+        return;
+      }
+      const result: BrokerProxyPoolCheck = {
+        ok: Boolean(data.ok),
+        observed_ip: data.observed_ip ?? null,
+        expected_ip: data.expected_ip ?? row.ip_address ?? "",
+        detail: data.detail || (data.ok ? "Working" : "Proxy check failed"),
+      };
+      setChecks((prev) => ({ ...prev, [row.id]: result }));
+      const label = row.ip_address || row.host || `#${row.id}`;
+      if (result.ok) {
+        alert.success(`${label}: ${result.detail}`);
+      } else {
+        alert.error(`${label}: ${result.detail}`);
+      }
+    } catch (err) {
+      console.error(err);
+      const detail = "Proxy check failed";
+      setChecks((prev) => ({
+        ...prev,
+        [row.id]: {
+          ok: false,
+          observed_ip: null,
+          expected_ip: row.ip_address || "",
+          detail,
+        },
+      }));
+      alert.error(detail);
+    } finally {
+      setCheckingIds((prev) => prev.filter((id) => id !== row.id));
+    }
+  };
+
   return (
     <div className="p-6 max-w-7xl mx-auto lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
@@ -342,7 +402,18 @@ export default function AdminProxyPoolPage() {
                 <tr key={r.id} className="hover">
                   <td className="font-mono">{r.id}</td>
                   <td>{r.broker_name}</td>
-                  <td className="font-mono text-xs">{r.ip_address || "—"}</td>
+                  <td className="font-mono text-xs">
+                    <div>{r.ip_address || "—"}</div>
+                    {checks[r.id] && (
+                      <div
+                        className={`mt-0.5 max-w-[16rem] whitespace-normal font-sans text-[11px] leading-snug ${
+                          checks[r.id].ok ? "text-success" : "text-error"
+                        }`}
+                      >
+                        {checks[r.id].detail}
+                      </div>
+                    )}
+                  </td>
                   <td className="font-mono text-xs max-w-[200px] truncate" title={r.host}>
                     {r.host || "—"}
                   </td>
@@ -372,6 +443,26 @@ export default function AdminProxyPoolPage() {
                   </td>
                   <td className="text-end">
                     <div className="flex justify-end gap-1">
+                      <button
+                        type="button"
+                        className={`btn btn-ghost btn-xs ${
+                          checks[r.id]?.ok === true
+                            ? "text-success"
+                            : checks[r.id]?.ok === false
+                              ? "text-error"
+                              : ""
+                        }`}
+                        onClick={() => void handleCheck(r)}
+                        disabled={checkingIds.includes(r.id)}
+                        title="Check if this proxy IP is working"
+                        aria-label={`Check proxy ${r.ip_address || r.host || r.id}`}
+                      >
+                        {checkingIds.includes(r.id) ? (
+                          <span className="loading loading-spinner loading-xs" />
+                        ) : (
+                          <CircleCheck className="size-3.5" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-ghost btn-xs"
