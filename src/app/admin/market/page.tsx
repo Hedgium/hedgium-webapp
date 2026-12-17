@@ -41,7 +41,15 @@ type ContractLot = {
   symbol: string;
   exchange: string;
   lot_size: number;
+  quote_unit: number | string;
 };
+
+function formatQuoteUnit(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "1";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  return n.toString();
+}
 
 type ResearchReport = {
   id: number;
@@ -152,6 +160,7 @@ export default function AdminMarketPage() {
   const [contractSymbol, setContractSymbol] = useState("");
   const [contractExchange, setContractExchange] = useState("MCX");
   const [contractLotSize, setContractLotSize] = useState("");
+  const [contractQuoteUnit, setContractQuoteUnit] = useState("1");
 
   const [reportRows, setReportRows] = useState<ResearchReport[]>([]);
   const [reportNextPage, setReportNextPage] = useState<string | null>(null);
@@ -511,6 +520,7 @@ export default function AdminMarketPage() {
     setContractSymbol("");
     setContractExchange("MCX");
     setContractLotSize("");
+    setContractQuoteUnit("1");
     setContractModalOpen(true);
   };
 
@@ -519,6 +529,7 @@ export default function AdminMarketPage() {
     setContractSymbol(row.symbol);
     setContractExchange(row.exchange);
     setContractLotSize(String(row.lot_size));
+    setContractQuoteUnit(formatQuoteUnit(row.quote_unit));
     setContractModalOpen(true);
   };
 
@@ -532,6 +543,7 @@ export default function AdminMarketPage() {
     const cleanSymbol = contractSymbol.trim().toUpperCase();
     const cleanExchange = contractExchange.trim().toUpperCase();
     const parsedLotSize = Number(contractLotSize);
+    const parsedQuoteUnit = Number(contractQuoteUnit);
     if (!cleanSymbol) {
       alert.error("Symbol is required");
       return;
@@ -544,6 +556,10 @@ export default function AdminMarketPage() {
       alert.error("Lot size must be a positive whole number");
       return;
     }
+    if (!Number.isFinite(parsedQuoteUnit) || parsedQuoteUnit <= 0) {
+      alert.error("Quote unit must be a positive number");
+      return;
+    }
 
     setContractSaving(true);
     try {
@@ -551,6 +567,7 @@ export default function AdminMarketPage() {
         symbol: cleanSymbol,
         exchange: cleanExchange,
         lot_size: parsedLotSize,
+        quote_unit: parsedQuoteUnit,
       });
 
       if (contractEditing) {
@@ -909,19 +926,20 @@ export default function AdminMarketPage() {
                   <th>Symbol</th>
                   <th>Exchange</th>
                   <th>Lot size</th>
+                  <th>Quote unit</th>
                   <th className="text-end">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {contractLoading && contractRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="text-center py-12 text-base-content/60">
+                    <td colSpan={6} className="text-center py-12 text-base-content/60">
                       Loading contract lots...
                     </td>
                   </tr>
                 ) : contractRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="text-center py-12 text-base-content/60">
+                    <td colSpan={6} className="text-center py-12 text-base-content/60">
                       No contract lots found.
                     </td>
                   </tr>
@@ -932,6 +950,7 @@ export default function AdminMarketPage() {
                       <td className="font-semibold">{r.symbol}</td>
                       <td>{r.exchange}</td>
                       <td>{r.lot_size}</td>
+                      <td>{formatQuoteUnit(r.quote_unit)}</td>
                       <td className="text-end">
                         <div className="flex justify-end gap-1">
                           <button
@@ -1262,6 +1281,19 @@ export default function AdminMarketPage() {
                   value={contractLotSize}
                   onChange={(e) => setContractLotSize(e.target.value)}
                   placeholder="e.g. 100"
+                  required
+                />
+              </label>
+              <label className="form-control w-full">
+                <span className="label-text text-sm">Quote unit</span>
+                <input
+                  type="number"
+                  min={0.0001}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={contractQuoteUnit}
+                  onChange={(e) => setContractQuoteUnit(e.target.value)}
+                  placeholder="e.g. 1"
                   required
                 />
               </label>
