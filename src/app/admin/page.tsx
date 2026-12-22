@@ -5,7 +5,7 @@ import Link from "next/link";
 import React from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
-import { CandlestickChart, Check, Edit2, Info, LayoutList, LineChart, ListRestart, RefreshCw, X } from "lucide-react";
+import { CandlestickChart, Check, Edit2, Info, LayoutList, LineChart, ListRestart, RefreshCw, Search, X } from "lucide-react";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import { waitForCeleryTaskComplete } from "@/utils/celeryTask";
 
@@ -113,6 +113,7 @@ interface StrategyCounts {
 interface Strategy {
   id: number;
   name: string;
+  exchange?: string;
   created_at: string;
   wpnl_total: number | string | null;
   mid_wpnl_total: number | string | null;
@@ -166,6 +167,17 @@ const ORDER_OPTIONS = [
   { value: "-name", label: "Name (Z–A)" },
 ] as const;
 
+const STRATEGY_EXCHANGE_OPTIONS = [
+  "NFO",
+  "BFO",
+  "NFO_BFO",
+  "MCX",
+  "NCO",
+  "MCX_NCO",
+  "NSE",
+  "BSE",
+] as const;
+
 /** Matches backend get_system_config("ONE_DAY_VAR_PCT_OF_SPAN", default=30). */
 const DEFAULT_ONE_DAY_VAR_PCT = 30;
 
@@ -182,6 +194,8 @@ function buildStrategiesUrl(params: {
   orderBy: string;
   startDate: string;
   endDate: string;
+  search: string;
+  exchange: string;
 }): string {
   const search = new URLSearchParams();
   search.set("page", "1");
@@ -190,6 +204,8 @@ function buildStrategiesUrl(params: {
   if (params.orderBy) search.set("order_by", params.orderBy);
   if (params.startDate) search.set("start_date", params.startDate);
   if (params.endDate) search.set("end_date", params.endDate);
+  if (params.search) search.set("search", params.search);
+  if (params.exchange) search.set("exchange", params.exchange);
   return `myadmin/strategies/?${search.toString()}`;
 }
 
@@ -210,6 +226,9 @@ export default function Page() {
   const [completed, setCompleted] = React.useState("false");
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [debouncedSearch, setDebouncedSearch] = React.useState("");
+  const [exchangeFilter, setExchangeFilter] = React.useState("");
   const [premiumNotionalByStrategy, setPremiumNotionalByStrategy] =
     React.useState<Record<number, StrategyPremiumNotional>>({});
   const [loadingPremiumNotional, setLoadingPremiumNotional] =
@@ -219,6 +238,9 @@ export default function Page() {
   >({});
   const [loadingCounts, setLoadingCounts] = React.useState(false);
   const [spotsByStrategy, setSpotsByStrategy] = React.useState<
+    Record<number, SpotByUnderlying>
+  >({});
+  const [dayChangeByStrategy, setDayChangeByStrategy] = React.useState<
     Record<number, SpotByUnderlying>
   >({});
   const [overallPnlRefreshKey, setOverallPnlRefreshKey] = React.useState(0);
@@ -314,7 +336,10 @@ export default function Page() {
   const fetchStrategySpots = React.useCallback(async (strategyList: Strategy[]) => {
     const gen = ++spotsFetchGenRef.current;
     if (strategyList.length === 0) {
-      if (gen === spotsFetchGenRef.current) setSpotsByStrategy({});
+      if (gen === spotsFetchGenRef.current) {
+        setSpotsByStrategy({});
+        setDayChangeByStrategy({});
+      }
       return;
     }
     const ids = strategyList.map((s) => s.id).join(",");
@@ -328,17 +353,27 @@ export default function Page() {
         return;
       }
       const data = (await res.json()) as {
-        strategies?: { strategy_id: number; spots?: SpotByUnderlying }[];
+        strategies?: {
+          strategy_id: number;
+          spots?: SpotByUnderlying;
+          day_change_pct?: SpotByUnderlying;
+        }[];
       };
       if (gen !== spotsFetchGenRef.current) return;
       const map: Record<number, SpotByUnderlying> = {};
+      const changeMap: Record<number, SpotByUnderlying> = {};
       for (const row of data.strategies ?? []) {
         const sid = Number(row.strategy_id);
         if (!Number.isFinite(sid)) continue;
         map[sid] =
           row.spots && typeof row.spots === "object" ? row.spots : {};
+        changeMap[sid] =
+          row.day_change_pct && typeof row.day_change_pct === "object"
+            ? row.day_change_pct
+            : {};
       }
       setSpotsByStrategy(map);
+      setDayChangeByStrategy(changeMap);
     } catch (e) {
       console.error(e);
     }
@@ -352,7 +387,14 @@ export default function Page() {
         setStrategies([]);
         // Keep prior spots until the new spots response arrives (avoids blank first paint).
       }
-      const url = buildStrategiesUrl({ completed, orderBy, startDate, endDate });
+      const url = buildStrategiesUrl({
+        completed,
+        orderBy,
+        startDate,
+        endDate,
+        search: debouncedSearch,
+        exchange: exchangeFilter,
+      });
       try {
         const res = await authFetch(url);
         const data = await res.json();
@@ -381,11 +423,18 @@ export default function Page() {
       orderBy,
       startDate,
       endDate,
+      debouncedSearch,
+      exchangeFilter,
       fetchPremiumNotional,
       fetchStrategyCounts,
       fetchStrategySpots,
     ]
   );
+
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
   React.useEffect(() => {
     void fetchStrategies();
@@ -449,7 +498,9 @@ export default function Page() {
     orderBy === "-created_at" &&
     completed === "false" &&
     !startDate &&
-    !endDate;
+    !endDate &&
+    !debouncedSearch &&
+    !exchangeFilter;
 
   useVisibilityAwareInterval(
     () => fetchStrategies({ background: true }),
@@ -791,6 +842,13 @@ export default function Page() {
       .filter(([sym]) => sym)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([sym, price]) => `${sym} ${formatSpotPrice(price)}`);
+  };
+
+  const formatDayChangePct = (v: number | string | undefined) => {
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return null;
+    const sign = n > 0 ? "+" : "";
+    return `${sign}${n.toFixed(2)}%`;
   };
 
   const SpotAtCalcLines = ({
@@ -1316,7 +1374,31 @@ export default function Page() {
             </div>
           </div>
 
-          <div className="flex flex-nowrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[12rem] flex-1 sm:flex-none sm:w-56">
+              <Search className="absolute z-10 left-3 top-1/2 -translate-y-1/2 size-4 opacity-50" />
+              <input
+                type="search"
+                placeholder="Search strategy name"
+                aria-label="Search strategies by name"
+                className="input input-bordered input-sm w-full pl-9"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <select
+              value={exchangeFilter}
+              onChange={(e) => setExchangeFilter(e.target.value)}
+              className="select select-bordered select-sm w-auto min-w-[130px]"
+              aria-label="Filter by exchange"
+            >
+              <option value="">All exchanges</option>
+              {STRATEGY_EXCHANGE_OPTIONS.map((ex) => (
+                <option key={ex} value={ex}>
+                  {ex}
+                </option>
+              ))}
+            </select>
             <select
               value={orderBy}
               onChange={(e) => setOrderBy(e.target.value)}
@@ -1517,27 +1599,55 @@ export default function Page() {
                               </span>
                             ) : null}
                           </div>
-                          {formatSpotByUnderlying(
-                            (() => {
-                              const live = spotsByStrategy[strategy.id];
-                              if (live && Object.keys(live).length > 0) return live;
-                              return strategy.greek_spot_by_underlying;
-                            })()
-                          ).map((line) => (
-                            <span
-                              key={line}
-                              className="text-[11px] text-base-content/65 tabular-nums whitespace-nowrap"
-                              title={
-                                spotsByStrategy[strategy.id] &&
-                                Object.keys(spotsByStrategy[strategy.id])
-                                  .length > 0
-                                  ? "Live underlying spot"
-                                  : "Spot at last Greeks calc (live pending)"
-                              }
-                            >
-                              {line}
-                            </span>
-                          ))}
+                          {(() => {
+                            const live = spotsByStrategy[strategy.id];
+                            const liveReady = Boolean(
+                              live && Object.keys(live).length > 0
+                            );
+                            const spots = liveReady
+                              ? live
+                              : strategy.greek_spot_by_underlying;
+                            if (!spots || typeof spots !== "object") return null;
+                            const dayChange = liveReady
+                              ? dayChangeByStrategy[strategy.id]
+                              : undefined;
+                            return Object.entries(spots)
+                              .filter(([sym]) => sym)
+                              .sort(([a], [b]) => a.localeCompare(b))
+                              .map(([sym, price]) => {
+                                const pctLabel = formatDayChangePct(
+                                  dayChange?.[sym]
+                                );
+                                const pctNum = Number(dayChange?.[sym]);
+                                return (
+                                  <span
+                                    key={sym}
+                                    className="text-[11px] text-base-content/65 tabular-nums whitespace-nowrap"
+                                    title={
+                                      liveReady
+                                        ? "Live underlying spot and day change vs previous close"
+                                        : "Spot at last Greeks calc (live pending)"
+                                    }
+                                  >
+                                    {sym} {formatSpotPrice(price)}
+                                    {pctLabel ? (
+                                      <span
+                                        className={
+                                          pctNum > 0
+                                            ? "text-success"
+                                            : pctNum < 0
+                                              ? "text-error"
+                                              : "text-base-content/55"
+                                        }
+                                      >
+                                        {" "}
+                                        {pctLabel}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                );
+                              });
+                          })()}
                           <div className="flex items-center">
                             <button
                               type="button"
@@ -1648,6 +1758,11 @@ export default function Page() {
                               <CandlestickChart className="size-3.5" />
                             </button>
                           </div>
+                          {strategy.exchange ? (
+                            <span className="badge badge-ghost badge-xs">
+                              {strategy.exchange}
+                            </span>
+                          ) : null}
                           <ResearchReportNameAffordance
                             symbols={matchingReportSymbols}
                             onOpen={setReportModalSymbols}
