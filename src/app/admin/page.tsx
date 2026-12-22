@@ -1498,44 +1498,62 @@ export default function Page() {
 
         <div className="rounded-xl border border-base-300/50 bg-base-100 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table">
+            <table className="table table-fixed" style={{ width: "max-content" }}>
+              <colgroup>
+                <col className="w-[11.5rem]" />
+                <col className="w-[14rem]" />
+                <col className="w-[5.75rem]" />
+                <col className="w-[6.5rem]" />
+                <col className="w-[7.5rem]" />
+                <col className="w-[7rem]" />
+                <col className="w-[7.25rem]" />
+                <col className="w-[9.5rem]" />
+                <col className="w-[9.75rem]" />
+                <col className="w-[8.75rem]" />
+                <col className="w-[5.75rem]" />
+                <col className="w-[9.25rem]" />
+              </colgroup>
               <thead>
                 <tr className="border-b border-base-300/50">
-                  <th className="font-medium text-base-content/70">ID</th>
-                  <th className="font-medium text-base-content/70 min-w-[10rem] w-[10rem] max-w-[10rem]">
+                  <th className="font-medium text-base-content/70 px-2!">ID</th>
+                  <th className="font-medium text-base-content/70 px-2!">
                     Name
                   </th>
-                  <th className="font-medium text-base-content/70">Status</th>
-                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap min-w-[7.5rem]">
+                  <th className="font-medium text-base-content/70 text-right px-2!">
+                    Status
+                  </th>
+                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap px-2!">
                     Orders
                   </th>
-                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap min-w-[7.5rem]">
+                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap">
                     <span className="block whitespace-nowrap">Greeks</span>
                     <span className="block text-[10px] font-normal leading-tight text-base-content/50">
                       Abs Δ / Δ band
                     </span>
                   </th>
-                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap min-w-[7rem]">
+                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap">
                     Total PnL
                   </th>
-                  <th className="font-medium text-base-content/70 text-right min-w-[7rem]">
+                  <th className="font-medium text-base-content/70 text-right">
                     <span className="block whitespace-nowrap">Margin</span>
                     <span className="block text-[10px] font-normal leading-tight text-base-content/50">
                       Blocked / 1D VaR
                     </span>
                   </th>
-                  <th className="font-medium text-base-content/70 text-right min-w-[9.5rem]">
+                  <th className="font-medium text-base-content/70 text-right">
                     <span className="block whitespace-nowrap">Spread</span>
                     <span className="block text-[10px] font-normal leading-tight text-base-content/50">
                       Builder/ATM/Famous/Straddle
                     </span>
                   </th>
-                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap min-w-[7rem]">
+                  <th className="font-medium text-base-content/70 text-right whitespace-nowrap">
                     WPNL &amp; Mid WPNL
                   </th>
-                  <th className="font-medium text-base-content/70">Last adjustment</th>
+                  <th className="font-medium text-base-content/70 whitespace-nowrap">
+                    Last adjustment
+                  </th>
                   <th className="font-medium text-base-content/70">Allocated</th>
-                  <th className="font-medium text-base-content/70 whitespace-nowrap min-w-[9rem]">
+                  <th className="font-medium text-base-content/70 whitespace-nowrap">
                     Created At
                   </th>
                 </tr>
@@ -1576,7 +1594,7 @@ export default function Page() {
                       key={strategy.id}
                       className="hover:bg-base-200/50 transition-colors border-b border-base-300/30 last:border-0"
                     >
-                      <td className="align-top font-mono text-sm text-base-content/70">
+                      <td className="align-top px-2! font-mono text-sm text-base-content/70">
                         <div className="flex flex-col items-start gap-0.5">
                           <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                             <Link
@@ -1721,7 +1739,7 @@ export default function Page() {
                           </div>
                         </div>
                       </td>
-                      <td className="align-top min-w-[10rem] w-[10rem] max-w-[10rem] overflow-hidden">
+                      <td className="align-top px-2! overflow-hidden">
                         <div className="flex flex-col items-start gap-0.5 min-w-0 w-full">
                           <div className="flex items-start gap-0.5 min-w-0 w-full">
                             <Link
@@ -1769,8 +1787,8 @@ export default function Page() {
                           />
                         </div>
                       </td>
-                      <td className="align-top">
-                        <div className="flex flex-col items-start gap-1">
+                      <td className="text-right align-top px-2!">
+                        <div className="flex flex-col items-end gap-1">
                           {strategy.builder_status ? (
                             <span
                               title="Builder status"
@@ -1802,10 +1820,10 @@ export default function Page() {
                                 : "text-base-content/70"
                             }`}
                           >
-                            Auto match{" "}
+                            Match{" "}
                             {strategy.auto_match_count ?? 0}
                             {strategy.auto_match_max != null
-                              ? ` / ${strategy.auto_match_max}`
+                              ? `/${strategy.auto_match_max}`
                               : ""}
                           </span>
                           <span
@@ -1818,15 +1836,15 @@ export default function Page() {
                                 : "text-base-content/70"
                             }`}
                           >
-                            Auto adj{" "}
+                            Adj{" "}
                             {strategy.auto_approve_count ?? 0}
                             {strategy.auto_approve_max != null
-                              ? ` / ${strategy.auto_approve_max}`
+                              ? `/${strategy.auto_approve_max}`
                               : ""}
                           </span>
                         </div>
                       </td>
-                      <td className="text-right align-top min-w-[7.5rem]">
+                      <td className="text-right align-top px-2!">
                         <div className="flex flex-col items-end gap-0.5 tabular-nums text-sm whitespace-nowrap">
                           <span
                             title={
@@ -1840,7 +1858,7 @@ export default function Page() {
                                 : "text-base-content/90"
                             }`}
                           >
-                            Pending - {pendingOrders == null ? "—" : pendingOrders}
+                            Pend {pendingOrders == null ? "—" : pendingOrders}
                           </span>
                           <span
                             title="Open orders at broker"
@@ -1850,7 +1868,7 @@ export default function Page() {
                                 : "text-base-content/70"
                             }`}
                           >
-                            Open - {openOrders == null ? "—" : openOrders}
+                            Open {openOrders == null ? "—" : openOrders}
                           </span>
                           {strategy.last_version != null && (
                             <span
@@ -1861,7 +1879,7 @@ export default function Page() {
                               }
                               className="inline-flex items-center justify-end gap-1 font-medium text-[13px] text-base-content/70"
                             >
-                              Last Adj
+                              Last
                               {strategy.last_completed ? (
                                 <Check className="size-3.5 text-success" aria-hidden />
                               ) : (
@@ -1872,7 +1890,7 @@ export default function Page() {
                           {mismatchCount > 0 ? (
                             <span className="inline-flex items-center justify-end gap-0.5 font-medium text-warning">
                               <span title="Follower cycles that did not match the master on the last auto-match check">
-                                Mismatch - {mismatchCount}
+                                Mis {mismatchCount}
                               </span>
                               <MismatchInfo
                                 strategyId={strategy.id}
@@ -1883,7 +1901,7 @@ export default function Page() {
                           ) : null}
                         </div>
                       </td>
-                      <td className="text-right align-top min-w-[7.5rem]">
+                      <td className="text-right align-top">
                         <div className="flex flex-col items-end gap-0.5 tabular-nums text-sm whitespace-nowrap">
                           <span className="inline-flex items-center justify-end gap-0.5">
                             <span
@@ -1914,8 +1932,8 @@ export default function Page() {
                           />
                         </div>
                       </td>
-                      <td className="text-right align-top min-w-[7rem]">
-                        <div className="flex flex-col items-end gap-1 min-w-[7rem]">
+                      <td className="text-right align-top">
+                        <div className="flex flex-col items-end gap-1">
                           <span className="inline-flex items-center justify-end gap-0.5">
                             <span
                               className={`font-semibold tabular-nums text-sm whitespace-nowrap ${pnlColor(
@@ -1933,8 +1951,8 @@ export default function Page() {
                           </span>
                         </div>
                       </td>
-                      <td className="text-right align-top min-w-[7rem]">
-                        <div className="flex flex-col items-end gap-0.5 min-w-[7rem]">
+                      <td className="text-right align-top">
+                        <div className="flex flex-col items-end gap-0.5">
                           <span className="inline-flex items-center justify-end gap-0.5">
                             <span
                               className="font-semibold tabular-nums text-sm whitespace-nowrap"
@@ -1963,8 +1981,8 @@ export default function Page() {
                           </span>
                         </div>
                       </td>
-                      <td className="text-right align-top min-w-[9.5rem]">
-                        <div className="flex flex-col items-end gap-0.5 min-w-[9.5rem]">
+                      <td className="text-right align-top">
+                        <div className="flex flex-col items-end gap-0.5">
                           {(
                             [
                               [
@@ -2036,7 +2054,7 @@ export default function Page() {
                           />
                         </div>
                       </td>
-                      <td>
+                      <td className="align-top">
                         {last ? (
                           <span className="inline-flex items-center gap-1.5">
                             <span className="font-medium text-base-content/90">
@@ -2056,8 +2074,10 @@ export default function Page() {
                           <span className="text-base-content/50">—</span>
                         )}
                       </td>
-                      <td>{allocated == null ? "—" : allocated}</td>
-                      <td className="text-xs text-base-content/70 tabular-nums whitespace-nowrap">
+                      <td className="align-top">
+                        {allocated == null ? "—" : allocated}
+                      </td>
+                      <td className="align-top text-xs text-base-content/70 tabular-nums whitespace-nowrap">
                         {formatSnapshotAt(strategy.created_at) ?? "—"}
                       </td>
                     </tr>
