@@ -1500,18 +1500,18 @@ export default function Page() {
           <div className="overflow-x-auto">
             <table className="table table-fixed" style={{ width: "max-content" }}>
               <colgroup>
-                <col className="w-[11.5rem]" />
-                <col className="w-[14rem]" />
-                <col className="w-[5.75rem]" />
-                <col className="w-[6.5rem]" />
-                <col className="w-[7.5rem]" />
+                <col className="w-[10rem]" />
+                <col className="w-[12rem]" />
                 <col className="w-[7rem]" />
-                <col className="w-[7.25rem]" />
+                <col className="w-[7rem]" />
+                <col className="w-[7.5rem]" />
+                <col className="w-[7.5rem]" />
+                <col className="w-[7.5rem]" />
                 <col className="w-[9.5rem]" />
-                <col className="w-[9.75rem]" />
-                <col className="w-[8.75rem]" />
+                <col className="w-[9.5rem]" />
+                <col className="w-[9.5rem]" />
                 <col className="w-[5.75rem]" />
-                <col className="w-[9.25rem]" />
+                <col className="w-[9.5rem]" />
               </colgroup>
               <thead>
                 <tr className="border-b border-base-300/50">
