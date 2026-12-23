@@ -74,6 +74,8 @@ type ClientPnlRow = {
   error?: string;
   engine1Total: number | null;
   engine1Pnl: number | null;
+  engine1EquityPnl: number | null;
+  engine1MfPnl: number | null;
   engine2: PnlSummary | null;
   margin: LiveMargin | null;
 };
@@ -193,6 +195,8 @@ function compareRows(a: ClientPnlRow, b: ClientPnlRow, key: SortKey, dir: SortDi
 const FETCH_CONCURRENCY = 4;
 const MAX_ROW_ATTEMPTS = 3;
 const LAST_TRADE_STALE_DAYS = 20;
+const STICKY_CLIENT_INFO_COL =
+  "sticky left-0 z-20 border-r border-base-300/80 bg-base-100";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -265,10 +269,14 @@ function e1PnlSum(
 
 function E1PnlCell({
   pnl,
+  equityMtm,
+  mfMtm,
   realised,
   compact,
 }: {
   pnl: number | null | undefined;
+  equityMtm?: number | null;
+  mfMtm?: number | null;
   realised: number | null | undefined;
   compact?: boolean;
 }) {
@@ -295,8 +303,16 @@ function E1PnlCell({
             className="dropdown-content z-50 w-44 rounded-lg border border-base-300 bg-base-100 p-2 text-left text-xs"
           >
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-base-content/55">MTM</span>
-              <span className={`tabular-nums ${signedClass(pnl ?? null)}`}>{formatCell(pnl)}</span>
+              <span className="text-base-content/55">Equity MTM</span>
+              <span className={`tabular-nums ${signedClass(equityMtm ?? pnl ?? null)}`}>
+                {formatCell(equityMtm ?? pnl)}
+              </span>
+            </div>
+            <div className="mt-1 flex items-baseline justify-between gap-3">
+              <span className="text-base-content/55">MF MTM</span>
+              <span className={`tabular-nums ${signedClass(mfMtm ?? null)}`}>
+                {formatCell(mfMtm)}
+              </span>
             </div>
             <div className="mt-1 flex items-baseline justify-between gap-3">
               <span className="text-base-content/55">Realised</span>
@@ -363,17 +379,42 @@ function isMutualFundHolding(holding: LiveHolding): boolean {
 function sumHoldingsMetrics(holdings: LiveHolding[]): {
   engine1Total: number;
   engine1Pnl: number;
+  engine1EquityPnl: number;
+  engine1MfPnl: number;
 } {
-  const equity = holdings.filter((h) => !isMutualFundHolding(h));
+  let engine1Total = 0;
+  let engine1EquityPnl = 0;
+  let engine1MfPnl = 0;
+  for (const holding of holdings) {
+    engine1Total += holding.current_value ?? 0;
+    if (isMutualFundHolding(holding)) {
+      engine1MfPnl += holding.pnl ?? 0;
+    } else {
+      engine1EquityPnl += holding.pnl ?? 0;
+    }
+  }
   return {
-    engine1Total: equity.reduce((sum, h) => sum + (h.current_value ?? 0), 0),
-    engine1Pnl: equity.reduce((sum, h) => sum + (h.pnl ?? 0), 0),
+    engine1Total,
+    engine1Pnl: engine1EquityPnl + engine1MfPnl,
+    engine1EquityPnl,
+    engine1MfPnl,
   };
 }
 
 async function fetchRowMetrics(
   profile: Profile
-): Promise<Pick<ClientPnlRow, "engine1Total" | "engine1Pnl" | "engine2" | "margin" | "error">> {
+): Promise<
+  Pick<
+    ClientPnlRow,
+    | "engine1Total"
+    | "engine1Pnl"
+    | "engine1EquityPnl"
+    | "engine1MfPnl"
+    | "engine2"
+    | "margin"
+    | "error"
+  >
+> {
   const brokerLoggedIn = profile.broker_logged_in;
 
   const [holdingsRes, pnlRes, marginRes] = await Promise.allSettled([
@@ -386,6 +427,8 @@ async function fetchRowMetrics(
 
   let engine1Total: number | null = null;
   let engine1Pnl: number | null = null;
+  let engine1EquityPnl: number | null = null;
+  let engine1MfPnl: number | null = null;
   let engine2: PnlSummary | null = null;
   let margin: LiveMargin | null = null;
   const errors: string[] = [];
@@ -398,6 +441,8 @@ async function fetchRowMetrics(
         const e1 = sumHoldingsMetrics(holdings);
         engine1Total = e1.engine1Total;
         engine1Pnl = e1.engine1Pnl;
+        engine1EquityPnl = e1.engine1EquityPnl;
+        engine1MfPnl = e1.engine1MfPnl;
       } else {
         errors.push("holdings");
       }
@@ -432,6 +477,8 @@ async function fetchRowMetrics(
   return {
     engine1Total,
     engine1Pnl,
+    engine1EquityPnl,
+    engine1MfPnl,
     engine2,
     margin,
     error: errors.length > 0 ? `Failed: ${errors.join(", ")}` : undefined,
@@ -443,6 +490,8 @@ type ClientPnlTotals = {
   availableCash: number;
   totalAcValue: number;
   engine1Pnl: number;
+  engine1EquityPnl: number;
+  engine1MfPnl: number;
   engine1Realised: number;
   engine1RealisedCount: number;
   e2YtdGross: number;
@@ -462,6 +511,8 @@ function computeTotals(rows: ClientPnlRow[]): ClientPnlTotals {
     availableCash: 0,
     totalAcValue: 0,
     engine1Pnl: 0,
+    engine1EquityPnl: 0,
+    engine1MfPnl: 0,
     engine1Realised: 0,
     engine1RealisedCount: 0,
     e2YtdGross: 0,
@@ -496,6 +547,12 @@ function computeTotals(rows: ClientPnlRow[]): ClientPnlTotals {
     if (row.engine1Pnl != null) {
       totals.engine1Pnl += row.engine1Pnl;
       included = true;
+    }
+    if (row.engine1EquityPnl != null) {
+      totals.engine1EquityPnl += row.engine1EquityPnl;
+    }
+    if (row.engine1MfPnl != null) {
+      totals.engine1MfPnl += row.engine1MfPnl;
     }
     const e1Realised = row.engine2?.e1_all_time_realised;
     if (e1Realised != null && !Number.isNaN(e1Realised)) {
@@ -557,6 +614,8 @@ function profileToRow(profile: Profile, partial?: Partial<ClientPnlRow>): Client
     status: "idle",
     engine1Total: null,
     engine1Pnl: null,
+    engine1EquityPnl: null,
+    engine1MfPnl: null,
     engine2: null,
     margin: null,
     ...partial,
@@ -662,6 +721,8 @@ export default function AdminClientPnlPage() {
                 error: metrics.error,
                 engine1Total: metrics.engine1Total,
                 engine1Pnl: metrics.engine1Pnl,
+                engine1EquityPnl: metrics.engine1EquityPnl,
+                engine1MfPnl: metrics.engine1MfPnl,
                 engine2: metrics.engine2,
                 margin: metrics.margin,
               }
@@ -947,7 +1008,7 @@ export default function AdminClientPnlPage() {
           <thead>
             {showTotals ? (
               <tr className="border-b border-primary/25 bg-primary/5 text-sm normal-case">
-                <th className="min-w-[12rem] text-left align-middle font-semibold text-base-content">
+                <th className={`min-w-[12rem] text-left align-middle font-semibold text-base-content ${STICKY_CLIENT_INFO_COL} bg-[color-mix(in_oklab,var(--color-primary)_5%,var(--color-base-100))]`}>
                   <span>All clients total</span>
                   <span className="mt-0.5 block text-[10px] font-normal text-base-content/50">
                     {anyLoading
@@ -984,6 +1045,8 @@ export default function AdminClientPnlPage() {
                     <E1PnlCell
                       compact
                       pnl={totals.engine1Pnl}
+                      equityMtm={totals.engine1EquityPnl}
+                      mfMtm={totals.engine1MfPnl}
                       realised={
                         totals.engine1RealisedCount > 0 ? totals.engine1Realised : null
                       }
@@ -1036,7 +1099,7 @@ export default function AdminClientPnlPage() {
                 activeKey={sortKey}
                 dir={sortDir}
                 onSort={handleSort}
-                className="min-w-[12rem] text-left"
+                className={`min-w-[12rem] text-left ${STICKY_CLIENT_INFO_COL}`}
               />
               <SortableTh
                 label="Risk"
@@ -1154,8 +1217,8 @@ export default function AdminClientPnlPage() {
               visibleRows.map((row) => {
                 const risk = asRisk(row.riskProfile);
                 return (
-                <tr key={row.profileId}>
-                  <td className="min-w-[12rem] max-w-[18rem]">
+                <tr key={row.profileId} className="group">
+                  <td className={`min-w-[12rem] max-w-[18rem] ${STICKY_CLIENT_INFO_COL} group-even:bg-base-200`}>
                     <div className="flex flex-col gap-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {row.readyForTrade ? (
@@ -1267,6 +1330,8 @@ export default function AdminClientPnlPage() {
                     ) : (
                       <E1PnlCell
                         pnl={row.engine1Pnl}
+                        equityMtm={row.engine1EquityPnl}
+                        mfMtm={row.engine1MfPnl}
                         realised={row.engine2?.e1_all_time_realised}
                       />
                     )}

@@ -89,6 +89,14 @@ function e1InfoTip(
   return parts.join(" ");
 }
 
+function pnlPctFromDav(
+  pnl: number | null | undefined,
+  dav: number | null | undefined
+): number | null {
+  if (pnl == null || Number.isNaN(pnl) || dav == null || !(dav > 0)) return null;
+  return Math.round((pnl / dav) * 10000) / 100;
+}
+
 function netScaledPct(
   gross: number | null | undefined,
   charges: number | null | undefined,
@@ -166,7 +174,9 @@ export default function PnlSummarySection({
       e1Realised: number | null | undefined,
       e1Mtm: number | null | undefined,
       e1Dav: number | null | undefined,
-      e1Inception: string | null | undefined
+      e1Inception: string | null | undefined,
+      e1Equity: number | null | undefined,
+      e1Mf: number | null | undefined
     ): PnlLine[] => {
       const charges = e2Charges ?? 0;
       const e2NetPct = netScaledPct(e2, charges, e2Pct);
@@ -180,6 +190,9 @@ export default function PnlSummarySection({
         },
       ];
       if (e1 != null) {
+        const equityValue = e1Equity ?? e1;
+        const equityPct =
+          e1Equity != null ? pnlPctFromDav(e1Equity, e1Dav ?? null) : e1Pct ?? null;
         const tipParts = [
           e1InfoTip(selfManaged, e1Realised ?? null, e1Mtm ?? null, e1Dav ?? null),
         ];
@@ -189,22 +202,27 @@ export default function PnlSummarySection({
           e1Pct != null || e2NetPct != null
             ? Math.round(((e1Pct ?? 0) + (e2NetPct ?? 0)) * 100) / 100
             : null;
-        lines.push(
-          {
-            label: "E1",
-            value: e1,
-            pct: e1Pct ?? null,
-            infoTip: infoTip || undefined,
-          },
-          {
-            label: "Total",
-            value: combined != null ? e2NetPnl(combined, charges) : null,
-            pct: totalPct,
-            gross: combined ?? null,
-            charges,
-            emphasis: true,
-          }
-        );
+        lines.push({
+          label: "E1",
+          value: equityValue,
+          pct: equityPct,
+          infoTip: infoTip || undefined,
+        });
+        if (e1Mf != null) {
+          lines.push({
+            label: "MF",
+            value: e1Mf,
+            pct: pnlPctFromDav(e1Mf, e1Dav ?? null),
+          });
+        }
+        lines.push({
+          label: "Total",
+          value: combined != null ? e2NetPnl(combined, charges) : null,
+          pct: totalPct,
+          gross: combined ?? null,
+          charges,
+          emphasis: true,
+        });
       }
       return lines;
     };
@@ -224,7 +242,9 @@ export default function PnlSummarySection({
           pnlSummary.e1_month_realised,
           pnlSummary.e1_month_mtm,
           pnlSummary.e1_month_dav ?? pnlSummary.month_dav,
-          e1JoinDate
+          e1JoinDate,
+          pnlSummary.e1_month_equity_pnl,
+          pnlSummary.e1_month_mf_pnl
         ),
       },
       {
@@ -241,7 +261,9 @@ export default function PnlSummarySection({
           pnlSummary.e1_quarter_realised,
           pnlSummary.e1_quarter_mtm,
           pnlSummary.e1_quarter_dav ?? pnlSummary.quarter_dav,
-          e1JoinDate
+          e1JoinDate,
+          pnlSummary.e1_quarter_equity_pnl,
+          pnlSummary.e1_quarter_mf_pnl
         ),
       },
       {
@@ -258,7 +280,9 @@ export default function PnlSummarySection({
           pnlSummary.e1_ytd_realised,
           pnlSummary.e1_ytd_mtm,
           pnlSummary.e1_ytd_dav ?? pnlSummary.ytd_dav,
-          e1JoinDate
+          e1JoinDate,
+          pnlSummary.e1_ytd_equity_pnl,
+          pnlSummary.e1_ytd_mf_pnl
         ),
         highlight: true,
       },
@@ -276,7 +300,9 @@ export default function PnlSummarySection({
           pnlSummary.e1_all_time_realised,
           pnlSummary.e1_all_time_mtm,
           pnlSummary.e1_all_time_dav ?? pnlSummary.all_time_dav,
-          e1JoinDate
+          e1JoinDate,
+          pnlSummary.e1_all_time_equity_pnl,
+          pnlSummary.e1_all_time_mf_pnl
         ),
       },
     ];
@@ -387,7 +413,7 @@ export default function PnlSummarySection({
         ))}
       </dl>
       <p className="text-xs text-base-content/70">
-        {`E2 is strategy PnL, net of costs${e2JoinDate ? `, from ${formatDate(e2JoinDate)}` : ""}. E1 is CNC holdings`}
+        {`E2 is strategy PnL, net of costs${e2JoinDate ? `, from ${formatDate(e2JoinDate)}` : ""}. E1 is CNC equity. MF is mutual funds`}
         {pnlSummary.e1_hedgium_managed === false ? (
           <span className="text-warning"> (self-managed)</span>
         ) : null}
