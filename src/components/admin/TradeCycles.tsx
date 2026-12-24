@@ -39,11 +39,16 @@ type TradeCycle = {
   state: string;
   locked_reason?: string | null;
   is_master?: boolean | null;
+  quantity_multiplier?: number | null;
   no_of_orders?: number | null;
   open_orders_count?: number | null;
   no_of_positions?: number | null;
   pnl_total?: number | null;
 };
+
+function cycleQuantityMultiplier(cycle: TradeCycle | undefined): number {
+  return cycle?.quantity_multiplier ?? cycle?.profile?.quantity_multiplier ?? 1;
+}
 
 type CompareResult = {
   matched_count: number;
@@ -128,6 +133,7 @@ export default function TradeCycles({
   const [validatingCycleId, setValidatingCycleId] = useState<number | null>(null);
   const [updatingMaster, setUpdatingMaster] = useState<number | null>(null);
   const [updatingState, setUpdatingState] = useState<number | null>(null);
+  const [updatingMultiplier, setUpdatingMultiplier] = useState<number | null>(null);
   const [comparingCycleId, setComparingCycleId] = useState<number | null>(null);
   const [compareResults, setCompareResults] = useState<Record<number, CompareResult>>({});
   const [compareErrors, setCompareErrors] = useState<Record<number, string>>({});
@@ -448,6 +454,47 @@ export default function TradeCycles({
     }
   }
 
+  async function handleUpdateQuantityMultiplier(cycleId: number, rawValue: string) {
+    if (updatingMultiplier === cycleId) return;
+    const nextValue = Number.parseInt(rawValue, 10);
+    const cycle = trade_cycles.find((c) => c.id === cycleId);
+    const currentValue = cycleQuantityMultiplier(cycle);
+    if (!Number.isInteger(nextValue) || nextValue < 1) {
+      alert.error("Qty x must be an integer of 1 or more", { duration: 3000 });
+      fetchTradeCycles();
+      return;
+    }
+    if (nextValue === currentValue) return;
+
+    setUpdatingMultiplier(cycleId);
+    try {
+      const res = await authFetch(`trade-cycles/${cycleId}/`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ quantity_multiplier: nextValue }),
+      });
+
+      if (res.ok) {
+        alert.success("Quantity multiplier updated", { duration: 2000 });
+        fetchTradeCycles();
+      } else {
+        const data = await res.json();
+        alert.error(data.detail || "Failed to update quantity multiplier", { duration: 3000 });
+        fetchTradeCycles();
+      }
+    } catch (error: unknown) {
+      console.error("Update quantity multiplier error:", error);
+      const errorMsg =
+        error instanceof Error ? error.message : "Failed to update quantity multiplier";
+      alert.error(errorMsg, { duration: 3000 });
+      fetchTradeCycles();
+    } finally {
+      setUpdatingMultiplier(null);
+    }
+  }
+
   function hasActionRequired(result: CompareResult): boolean {
     return (
       result.missing_in_trade_cycle > 0 ||
@@ -613,7 +660,7 @@ export default function TradeCycles({
       exchange || (instrument.match(/\d/) ? "NFO" : "NSE");
 
     const cycle = trade_cycles.find((c) => c.id === cycleId);
-    const quantityMultiplier = cycle?.profile?.quantity_multiplier ?? 1;
+    const quantityMultiplier = cycleQuantityMultiplier(cycle);
     const effectiveMultiplier = multiplierAllowed ? quantityMultiplier : 1;
 
     if (result.missing_details) {
@@ -927,7 +974,29 @@ export default function TradeCycles({
                         1
                       )}
                     </td>
-                    <td>{cycle.profile.quantity_multiplier ?? 1}</td>
+                    <td>
+                      {multiplierAllowed ? (
+                        <span className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            className="input input-bordered input-sm w-16"
+                            defaultValue={cycleQuantityMultiplier(cycle)}
+                            key={`${cycle.id}-${cycleQuantityMultiplier(cycle)}`}
+                            disabled={updatingMultiplier === cycle.id}
+                            onBlur={(e) =>
+                              handleUpdateQuantityMultiplier(cycle.id, e.target.value)
+                            }
+                          />
+                          {updatingMultiplier === cycle.id && (
+                            <span className="loading loading-spinner loading-xs"></span>
+                          )}
+                        </span>
+                      ) : (
+                        cycleQuantityMultiplier(cycle)
+                      )}
+                    </td>
                     <td>
                       <span className="flex items-center gap-1">
                         {cycle.state === "LOCKED" && <span className="text-sm">{cycle.state}</span>}
@@ -960,7 +1029,7 @@ export default function TradeCycles({
                           onChange={() => handleToggleMaster(cycle.id, cycle.is_master || false)}
                           disabled={
                             updatingMaster === cycle.id ||
-                            (cycle.profile?.quantity_multiplier ?? 1) !== 1
+                            cycleQuantityMultiplier(cycle) !== 1
                           }
                         />
                         {updatingMaster === cycle.id && (
@@ -1119,7 +1188,7 @@ export default function TradeCycles({
                       if (!cycle) {
                         return null;
                       }
-                      const quantityMultiplier = cycle.profile?.quantity_multiplier ?? 1;
+                      const quantityMultiplier = cycleQuantityMultiplier(cycle);
                       const effectiveMultiplier = multiplierAllowed ? quantityMultiplier : 1;
 
                       const masterNetBase =
@@ -1219,7 +1288,7 @@ export default function TradeCycles({
                       const cycle = trade_cycles.find((c) => c.id === compareModalCycleId);
                       if (!cycle) return null;
 
-                      const quantityMultiplier = cycle.profile?.quantity_multiplier ?? 1;
+                      const quantityMultiplier = cycleQuantityMultiplier(cycle);
                       const effectiveMultiplier = multiplierAllowed ? quantityMultiplier : 1;
 
                       const netActual =
@@ -1315,7 +1384,7 @@ export default function TradeCycles({
                       const cycle = trade_cycles.find((c) => c.id === compareModalCycleId);
                       if (!cycle) return null;
 
-                      const quantityMultiplier = cycle.profile?.quantity_multiplier ?? 1;
+                      const quantityMultiplier = cycleQuantityMultiplier(cycle);
                       const effectiveMultiplier = multiplierAllowed ? quantityMultiplier : 1;
 
                       const masterNetBase =
