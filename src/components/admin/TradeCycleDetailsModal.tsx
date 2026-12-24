@@ -597,7 +597,8 @@ export default function TradeCycleDetailsModal({
             return;
         }
         const label = openCount === 1 ? "1 open live position" : `${openCount} open live positions`;
-        const exitAllConfirm = isTraderScope
+        const isMaster = Boolean(data?.trade_cycle?.is_master);
+        const exitAllConfirm = isMaster
             ? `Exit ${label} on every open trade cycle? Each cycle exits its own live book. A cycle closes when nothing is left open.`
             : `Exit ${label}? Orders are created from live positions in batches. The cycle closes when nothing is left open.`;
         if (!window.confirm(exitAllConfirm)) {
@@ -1164,7 +1165,11 @@ export default function TradeCycleDetailsModal({
                                         <button
                                             type="button"
                                             className={brokerBook ? "btn btn-sm btn-ghost border border-error/40 text-error" : "btn btn-sm btn-outline btn-error"}
-                                            title="Exit live positions in waves, then close the cycle when flat"
+                                            title={
+                                                data?.trade_cycle?.is_master
+                                                    ? "Exit live positions on every open trade cycle, then close each cycle when flat"
+                                                    : "Exit live positions in waves, then close the cycle when flat"
+                                            }
                                             disabled={
                                                 exitingAll ||
                                                 loadingLivePositions ||
@@ -1834,11 +1839,11 @@ export default function TradeCycleDetailsModal({
 
                             <p className="mb-4 text-xs text-base-content/60">
                                 LIMIT at best bid/offer. Open orders follow the standard modify-price loop until filled.
-                                {isTraderScope
-                                    ? data?.trade_cycle.is_master
-                                        ? " This applies to every open trade cycle. Size follows each profile multiplier. A full exit closes this instrument on each cycle."
-                                        : " This order is placed on this profile only."
-                                    : ""}
+                                {data?.trade_cycle?.is_master
+                                    ? " This applies to every open trade cycle. Size follows each cycle multiplier. A full exit closes this instrument on each cycle."
+                                    : isTraderScope
+                                      ? " This order is placed on this profile only."
+                                      : ""}
                             </p>
 
                             <div className="modal-action">
