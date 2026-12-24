@@ -25,6 +25,8 @@ type AccountMetrics = {
   loading: boolean;
   engine1Total: number | null;
   engine1Pnl: number | null;
+  engine1EquityPnl: number | null;
+  engine1MfPnl: number | null;
   engine1Realised: number | null;
   availableCash: number | null;
   totalAcValue: number | null;
@@ -70,11 +72,25 @@ function isMutualFundHolding(holding: LiveHolding): boolean {
 function sumHoldingsMetrics(holdings: LiveHolding[]): {
   engine1Total: number;
   engine1Pnl: number;
+  engine1EquityPnl: number;
+  engine1MfPnl: number;
 } {
-  const equity = holdings.filter((h) => !isMutualFundHolding(h));
+  let engine1Total = 0;
+  let engine1EquityPnl = 0;
+  let engine1MfPnl = 0;
+  for (const holding of holdings) {
+    engine1Total += holding.current_value ?? 0;
+    if (isMutualFundHolding(holding)) {
+      engine1MfPnl += holding.pnl ?? 0;
+    } else {
+      engine1EquityPnl += holding.pnl ?? 0;
+    }
+  }
   return {
-    engine1Total: equity.reduce((sum, h) => sum + (h.current_value ?? 0), 0),
-    engine1Pnl: equity.reduce((sum, h) => sum + (h.pnl ?? 0), 0),
+    engine1Total,
+    engine1Pnl: engine1EquityPnl + engine1MfPnl,
+    engine1EquityPnl,
+    engine1MfPnl,
   };
 }
 
@@ -125,6 +141,8 @@ export default function BrokerLoginStatus() {
     loading: false,
     engine1Total: null,
     engine1Pnl: null,
+    engine1EquityPnl: null,
+    engine1MfPnl: null,
     engine1Realised: null,
     availableCash: null,
     totalAcValue: null,
@@ -169,6 +187,8 @@ export default function BrokerLoginStatus() {
 
       let engine1Total: number | null = null;
       let engine1Pnl: number | null = null;
+      let engine1EquityPnl: number | null = null;
+      let engine1MfPnl: number | null = null;
       let engine1Realised: number | null = null;
       let availableCash: number | null = null;
       let totalAccountCash: number | null = null;
@@ -182,6 +202,8 @@ export default function BrokerLoginStatus() {
           const e1 = sumHoldingsMetrics(holdings);
           engine1Total = e1.engine1Total;
           engine1Pnl = e1.engine1Pnl;
+          engine1EquityPnl = e1.engine1EquityPnl;
+          engine1MfPnl = e1.engine1MfPnl;
         }
       }
 
@@ -199,6 +221,8 @@ export default function BrokerLoginStatus() {
         loading: false,
         engine1Total,
         engine1Pnl,
+        engine1EquityPnl,
+        engine1MfPnl,
         engine1Realised,
         availableCash: totalAccountCash,
         totalAcValue: totalAcValue(engine1Total, totalAccountCash),
@@ -210,6 +234,8 @@ export default function BrokerLoginStatus() {
         loading: false,
         engine1Total: null,
         engine1Pnl: null,
+        engine1EquityPnl: null,
+        engine1MfPnl: null,
         engine1Realised: null,
         availableCash: null,
         totalAcValue: null,
@@ -336,6 +362,8 @@ export default function BrokerLoginStatus() {
           loading: false,
           engine1Total: null,
           engine1Pnl: null,
+          engine1EquityPnl: null,
+          engine1MfPnl: null,
           engine1Realised: null,
           availableCash: null,
           totalAcValue: null,
@@ -515,12 +543,24 @@ export default function BrokerLoginStatus() {
                                     className="dropdown-content z-[210] w-40 rounded-lg border border-base-300 bg-base-100 p-2 text-left text-xs"
                                   >
                                     <div className="flex items-baseline justify-between gap-3">
-                                      <span className="text-base-content/55">MTM</span>
+                                      <span className="text-base-content/55">Equity MTM</span>
                                       <span
-                                        className={`tabular-nums ${signedClass(accountMetrics.engine1Pnl)}`}
+                                        className={`tabular-nums ${signedClass(accountMetrics.engine1EquityPnl)}`}
                                       >
-                                        {accountMetrics.engine1Pnl != null
-                                          ? formatMoneyIN(accountMetrics.engine1Pnl, {
+                                        {accountMetrics.engine1EquityPnl != null
+                                          ? formatMoneyIN(accountMetrics.engine1EquityPnl, {
+                                              decimals: 0,
+                                            })
+                                          : "—"}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex items-baseline justify-between gap-3">
+                                      <span className="text-base-content/55">MF MTM</span>
+                                      <span
+                                        className={`tabular-nums ${signedClass(accountMetrics.engine1MfPnl)}`}
+                                      >
+                                        {accountMetrics.engine1MfPnl != null
+                                          ? formatMoneyIN(accountMetrics.engine1MfPnl, {
                                               decimals: 0,
                                             })
                                           : "—"}

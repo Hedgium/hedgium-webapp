@@ -5,7 +5,7 @@ import Link from "next/link";
 import React from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
-import { CandlestickChart, Check, Edit2, Info, LayoutList, LineChart, ListRestart, RefreshCw, Search, X } from "lucide-react";
+import { CandlestickChart, Check, Edit2, Info, LineChart, ListRestart, RefreshCw, Search, X } from "lucide-react";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import { waitForCeleryTaskComplete } from "@/utils/celeryTask";
 
@@ -1361,19 +1361,8 @@ export default function Page() {
   return (
     <div className="min-h-screen bg-base-200">
       <div className="max-w-10xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-primary/10">
-              <LayoutList className="size-6 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Strategies</h1>
-              <p className="text-sm text-base-content/60 mt-0.5">
-                Manage and monitor deployed strategies
-              </p>
-            </div>
-          </div>
-
+        <header className="mb-4">
+          <h1 className="sr-only">Strategies</h1>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[12rem] flex-1 sm:flex-none sm:w-56">
               <Search className="absolute z-10 left-3 top-1/2 -translate-y-1/2 size-4 opacity-50" />

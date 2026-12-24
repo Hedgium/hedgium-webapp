@@ -127,11 +127,9 @@ export default function AdminEngine1Page() {
   alertRef.current = alert;
 
   const [pageTab, setPageTab] = useState<PageTab>("allocation");
-  const activeTabMeta = ENGINE1_TABS.find((t) => t.id === pageTab)!;
   const [loading, setLoading] = useState(true);
   const [savingGrid, setSavingGrid] = useState(false);
   const [savingInstruments, setSavingInstruments] = useState(false);
-  const [cashReservePct, setCashReservePct] = useState(10);
   const [assetClasses, setAssetClasses] = useState<Engine1AssetClass[]>([]);
   const [percentMap, setPercentMap] = useState<Record<string, string>>({});
   const [riskTab, setRiskTab] = useState<Engine1Risk>("HIGH");
@@ -149,7 +147,6 @@ export default function AdminEngine1Page() {
     setLoading(true);
     try {
       const grid = await fetchEngine1Grid();
-      setCashReservePct(grid.cash_reserve_pct);
       setAssetClasses(grid.asset_classes);
       const next: Record<string, string> = {};
       for (const cell of grid.cells) {
@@ -253,7 +250,6 @@ export default function AdminEngine1Page() {
     setSavingGrid(true);
     try {
       const grid = await saveEngine1Grid(cells);
-      setCashReservePct(grid.cash_reserve_pct);
       setAssetClasses(grid.asset_classes);
       const next: Record<string, string> = {};
       for (const cell of grid.cells) {
@@ -407,26 +403,12 @@ export default function AdminEngine1Page() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto lg:px-8">
-      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="shrink-0 rounded-xl bg-primary/10 p-2.5">
-            <PieChart className="size-6 text-primary" aria-hidden />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-base-content">
-              Engine 1
-            </h1>
-            <p className="mt-1 text-sm text-base-content/55">
-              {pageTab === "allocation"
-                ? `Asset-class grid by risk and holding period, plus ETF/instrument mix. Cash reserve ${cashReservePct}% is taken from gross allocation at execute time.`
-                : activeTabMeta.description}
-            </p>
-          </div>
-        </div>
+      <h1 className="sr-only">Engine 1</h1>
+      <div className="mb-4 flex justify-end">
         <Link href="/admin/engine1/site" className="btn btn-sm shrink-0">
           <Globe className="size-4" /> Fund site
         </Link>
-      </header>
+      </div>
 
       <div
         className="mb-5 inline-flex w-full flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
