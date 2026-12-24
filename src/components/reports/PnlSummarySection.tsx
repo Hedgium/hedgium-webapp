@@ -115,6 +115,7 @@ type PnlLine = {
   value: number | null;
   pct: number | null;
   emphasis?: boolean;
+  nested?: boolean;
   infoTip?: string;
   gross?: number | null;
   charges?: number | null;
@@ -191,8 +192,7 @@ export default function PnlSummarySection({
       ];
       if (e1 != null) {
         const equityValue = e1Equity ?? e1;
-        const equityPct =
-          e1Equity != null ? pnlPctFromDav(e1Equity, e1Dav ?? null) : e1Pct ?? null;
+        const equityPct = pnlPctFromDav(equityValue, e1Dav ?? null);
         const tipParts = [
           e1InfoTip(selfManaged, e1Realised ?? null, e1Mtm ?? null, e1Dav ?? null),
         ];
@@ -204,16 +204,25 @@ export default function PnlSummarySection({
             : null;
         lines.push({
           label: "E1",
-          value: equityValue,
-          pct: equityPct,
+          value: e1,
+          pct: e1Pct ?? null,
           infoTip: infoTip || undefined,
         });
         if (e1Mf != null) {
-          lines.push({
-            label: "MF",
-            value: e1Mf,
-            pct: pnlPctFromDav(e1Mf, e1Dav ?? null),
-          });
+          lines.push(
+            {
+              label: "Equity",
+              value: equityValue,
+              pct: equityPct,
+              nested: true,
+            },
+            {
+              label: "MF",
+              value: e1Mf,
+              pct: pnlPctFromDav(e1Mf, e1Dav ?? null),
+              nested: true,
+            }
+          );
         }
         lines.push({
           label: "Total",
@@ -349,11 +358,15 @@ export default function PnlSummarySection({
                   key={line.label}
                   className={`flex items-baseline justify-between gap-2 ${
                     line.emphasis ? "border-t border-base-300/50 pt-1.5" : ""
-                  }`}
+                  } ${line.nested ? "pl-3" : ""}`}
                 >
                   <span
                     className={`inline-flex items-center gap-0.5 shrink-0 text-[11px] font-medium uppercase tracking-wide ${
-                      line.emphasis ? "text-base-content/80" : "text-base-content/55"
+                      line.emphasis
+                        ? "text-base-content/80"
+                        : line.nested
+                          ? "text-base-content/45"
+                          : "text-base-content/55"
                     }`}
                   >
                     {line.label}
@@ -413,7 +426,7 @@ export default function PnlSummarySection({
         ))}
       </dl>
       <p className="text-xs text-base-content/70">
-        {`E2 is strategy PnL, net of costs${e2JoinDate ? `, from ${formatDate(e2JoinDate)}` : ""}. E1 is CNC equity. MF is mutual funds`}
+        {`E2 is strategy PnL, net of costs${e2JoinDate ? `, from ${formatDate(e2JoinDate)}` : ""}. E1 is CNC equity plus mutual funds`}
         {pnlSummary.e1_hedgium_managed === false ? (
           <span className="text-warning"> (self-managed)</span>
         ) : null}

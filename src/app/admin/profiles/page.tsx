@@ -222,18 +222,16 @@ export default function ProfilesPage() {
   return (
     <div className="p-6 w-full max-w-[1600px] mx-auto">
       <div className="mb-6">
+        <h1 className="sr-only">User Profiles</h1>
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-base-300 pb-4">
-          <div className="flex items-center gap-3 shrink-0">
-            <h1 className="text-2xl font-semibold">User Profiles</h1>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm gap-2"
-              onClick={openBroadcast}
-            >
-              <MessageCircle size={16} />
-              Send WhatsApp
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm gap-2 shrink-0"
+            onClick={openBroadcast}
+          >
+            <MessageCircle size={16} />
+            Send WhatsApp
+          </button>
           <div className="flex flex-wrap items-center gap-4 w-full md:w-auto">
             <div className="relative flex-1 md:flex-initial md:w-56">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">

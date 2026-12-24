@@ -7,7 +7,7 @@ import { formatMoneyIN } from "@/utils/formatNumber";
 import useAlert from "@/hooks/useAlert";
 import { Profile } from "@/types/profile";
 import { LiveHolding } from "@/types/positions";
-import { IndianRupee, RefreshCw, Search, BarChart3, Info, Users, TrendingUp, Wallet, ArrowDown, ArrowUp, ArrowUpDown, Check, Plus } from "lucide-react";
+import { RefreshCw, Search, BarChart3, Info, Users, TrendingUp, Wallet, ArrowDown, ArrowUp, ArrowUpDown, Check, Plus } from "lucide-react";
 import { USER_ROLE_FILTER_OPTIONS, userRoleLabel } from "@/constants/userRoles";
 import NetPnlWithCosts from "@/components/reports/NetPnlWithCosts";
 import FirmRoiPanel from "@/components/admin/FirmRoiPanel";
@@ -98,6 +98,14 @@ const BROKER_FILTER_OPTIONS = [
   { value: "PROSTOCKS", label: "ProStocks" },
   { value: "SHAREINDIA", label: "Share India" },
   { value: "PAPER", label: "Paper" },
+] as const;
+
+const PLAN_FILTER_OPTIONS = [
+  { value: "", label: "All plans" },
+  { value: "FREE", label: "Free" },
+  { value: "BASIC", label: "Basic" },
+  { value: "MASTERS", label: "Masters" },
+  { value: "LEGENDS", label: "Legends" },
 ] as const;
 
 type SortKey =
@@ -640,7 +648,7 @@ function SortableTh({
   const active = activeKey === sortKey;
   const Icon = active ? (dir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
   return (
-    <th className={className}>
+    <th className={`bg-base-100 ${className}`}>
       <button
         type="button"
         className={`inline-flex items-center gap-1 uppercase tracking-wide ${
@@ -669,6 +677,7 @@ export default function AdminClientPnlPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("client");
   const [brokerFilter, setBrokerFilter] = useState<string>("");
+  const [planFilter, setPlanFilter] = useState<string>("");
   const [readyForTradeFilter, setReadyForTradeFilter] = useState<ReadyForTradeFilter>("");
   const [riskFilters, setRiskFilters] = useState<Set<Engine1Risk>>(() => new Set(ALL_RISKS));
   const [marginFilter, setMarginFilter] = useState<MarginFilter>("");
@@ -751,6 +760,7 @@ export default function AdminClientPnlPage() {
       if (debouncedSearch) params.set("search", debouncedSearch);
       if (roleFilter) params.set("user_role", roleFilter);
       if (brokerFilter) params.set("broker_name", brokerFilter);
+      if (planFilter) params.set("subscription_plan", planFilter);
 
       const res = await authFetch(`profiles/?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load profiles");
@@ -767,7 +777,7 @@ export default function AdminClientPnlPage() {
       setRows([]);
       setLoadingProfiles(false);
     }
-  }, [debouncedSearch, roleFilter, brokerFilter, refreshRows]);
+  }, [debouncedSearch, roleFilter, brokerFilter, planFilter, refreshRows]);
 
   useEffect(() => {
     void loadProfilesAndMetrics();
@@ -842,16 +852,15 @@ export default function AdminClientPnlPage() {
   const showTotals = !loadingProfiles && visibleRows.length > 0;
 
   return (
-    <div className="p-4 md:p-6 lg:p-8">
-      <div className="mb-6">
-        <div className="flex items-center gap-2">
-          <IndianRupee className="h-6 w-6 text-primary" aria-hidden />
-          <h1 className="text-2xl font-bold">Client PnL</h1>
-        </div>
-      </div>
+    <div
+      className={`px-4 pt-4 pb-1 md:px-6 md:pt-6 md:pb-2 lg:px-8 lg:pt-8 lg:pb-2 ${
+        activeTab === "clients" ? "flex h-[100dvh] flex-col overflow-hidden" : ""
+      }`}
+    >
+      <h1 className="sr-only">Client PnL</h1>
 
       <div
-        className="mb-5 inline-flex w-full flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
+        className="mb-5 inline-flex w-full shrink-0 flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
         role="tablist"
         aria-label="Client PnL views"
       >
@@ -901,8 +910,9 @@ export default function AdminClientPnlPage() {
         id="client-pnl-panel-clients"
         role="tabpanel"
         aria-labelledby="client-pnl-tab-clients"
+        className="flex min-h-0 flex-1 flex-col"
       >
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex shrink-0 flex-wrap items-center gap-2">
         <label className="input input-bordered input-sm flex w-full items-center gap-2 sm:w-64">
           <Search className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
           <input
@@ -935,6 +945,19 @@ export default function AdminClientPnlPage() {
           aria-label="Filter by broker"
         >
           {BROKER_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value || "all"} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={planFilter}
+          onChange={(e) => setPlanFilter(e.target.value)}
+          className="select select-bordered select-sm h-9 w-32"
+          aria-label="Filter by plan type"
+        >
+          {PLAN_FILTER_OPTIONS.map((opt) => (
             <option key={opt.value || "all"} value={opt.value}>
               {opt.label}
             </option>
@@ -1003,11 +1026,11 @@ export default function AdminClientPnlPage() {
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-base-300 bg-base-100 shadow-sm">
+      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-base-300 bg-base-100 shadow-sm">
         <table className="table table-zebra table-sm md:table-md">
-          <thead>
+          <thead className="sticky top-0 z-40">
             {showTotals ? (
-              <tr className="border-b border-primary/25 bg-primary/5 text-sm normal-case">
+              <tr className="border-b border-primary/25 bg-primary/5 text-sm normal-case [&>th]:bg-[color-mix(in_oklab,var(--color-primary)_5%,var(--color-base-100))]">
                 <th className={`min-w-[12rem] text-left align-middle font-semibold text-base-content ${STICKY_CLIENT_INFO_COL} bg-[color-mix(in_oklab,var(--color-primary)_5%,var(--color-base-100))]`}>
                   <span>All clients total</span>
                   <span className="mt-0.5 block text-[10px] font-normal text-base-content/50">
@@ -1092,7 +1115,7 @@ export default function AdminClientPnlPage() {
                 <th className="w-12" aria-hidden />
               </tr>
             ) : null}
-            <tr className="text-xs uppercase tracking-wide text-base-content/60">
+            <tr className="text-xs uppercase tracking-wide text-base-content/60 [&>th]:bg-base-100">
               <SortableTh
                 label="Client info"
                 sortKey="clientId"
@@ -1193,7 +1216,7 @@ export default function AdminClientPnlPage() {
                 dir={sortDir}
                 onSort={handleSort}
               />
-              <th className="w-12" />
+              <th className="w-12 bg-base-100" />
             </tr>
           </thead>
           <tbody>
@@ -1392,7 +1415,7 @@ export default function AdminClientPnlPage() {
       </div>
 
       {rows.some((r) => r.status === "error") ? (
-        <p className="mt-2 text-xs text-warning">
+        <p className="mt-2 shrink-0 text-xs text-warning">
           Some rows could not load all metrics (broker session, API limits, or missing data). Use per-row refresh to retry.
         </p>
       ) : null}
