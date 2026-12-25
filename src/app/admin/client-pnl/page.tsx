@@ -7,7 +7,7 @@ import { formatMoneyIN } from "@/utils/formatNumber";
 import useAlert from "@/hooks/useAlert";
 import { Profile } from "@/types/profile";
 import { LiveHolding } from "@/types/positions";
-import { IndianRupee, RefreshCw, Search, BarChart3, Info, Users, TrendingUp, Wallet, ArrowDown, ArrowUp, ArrowUpDown, Check, Plus } from "lucide-react";
+import { RefreshCw, Search, BarChart3, Info, Users, TrendingUp, Wallet, ArrowDown, ArrowUp, ArrowUpDown, Check, Plus } from "lucide-react";
 import { USER_ROLE_FILTER_OPTIONS, userRoleLabel } from "@/constants/userRoles";
 import NetPnlWithCosts from "@/components/reports/NetPnlWithCosts";
 import FirmRoiPanel from "@/components/admin/FirmRoiPanel";
@@ -74,6 +74,8 @@ type ClientPnlRow = {
   error?: string;
   engine1Total: number | null;
   engine1Pnl: number | null;
+  engine1EquityPnl: number | null;
+  engine1MfPnl: number | null;
   engine2: PnlSummary | null;
   margin: LiveMargin | null;
 };
@@ -96,6 +98,14 @@ const BROKER_FILTER_OPTIONS = [
   { value: "PROSTOCKS", label: "ProStocks" },
   { value: "SHAREINDIA", label: "Share India" },
   { value: "PAPER", label: "Paper" },
+] as const;
+
+const PLAN_FILTER_OPTIONS = [
+  { value: "", label: "All plans" },
+  { value: "FREE", label: "Free" },
+  { value: "BASIC", label: "Basic" },
+  { value: "MASTERS", label: "Masters" },
+  { value: "LEGENDS", label: "Legends" },
 ] as const;
 
 type SortKey =
@@ -193,6 +203,8 @@ function compareRows(a: ClientPnlRow, b: ClientPnlRow, key: SortKey, dir: SortDi
 const FETCH_CONCURRENCY = 4;
 const MAX_ROW_ATTEMPTS = 3;
 const LAST_TRADE_STALE_DAYS = 20;
+const STICKY_CLIENT_INFO_COL =
+  "sticky left-0 z-20 border-r border-base-300/80 bg-base-100";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -265,10 +277,14 @@ function e1PnlSum(
 
 function E1PnlCell({
   pnl,
+  equityMtm,
+  mfMtm,
   realised,
   compact,
 }: {
   pnl: number | null | undefined;
+  equityMtm?: number | null;
+  mfMtm?: number | null;
   realised: number | null | undefined;
   compact?: boolean;
 }) {
@@ -295,8 +311,16 @@ function E1PnlCell({
             className="dropdown-content z-50 w-44 rounded-lg border border-base-300 bg-base-100 p-2 text-left text-xs"
           >
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-base-content/55">MTM</span>
-              <span className={`tabular-nums ${signedClass(pnl ?? null)}`}>{formatCell(pnl)}</span>
+              <span className="text-base-content/55">Equity MTM</span>
+              <span className={`tabular-nums ${signedClass(equityMtm ?? pnl ?? null)}`}>
+                {formatCell(equityMtm ?? pnl)}
+              </span>
+            </div>
+            <div className="mt-1 flex items-baseline justify-between gap-3">
+              <span className="text-base-content/55">MF MTM</span>
+              <span className={`tabular-nums ${signedClass(mfMtm ?? null)}`}>
+                {formatCell(mfMtm)}
+              </span>
             </div>
             <div className="mt-1 flex items-baseline justify-between gap-3">
               <span className="text-base-content/55">Realised</span>
@@ -363,17 +387,42 @@ function isMutualFundHolding(holding: LiveHolding): boolean {
 function sumHoldingsMetrics(holdings: LiveHolding[]): {
   engine1Total: number;
   engine1Pnl: number;
+  engine1EquityPnl: number;
+  engine1MfPnl: number;
 } {
-  const equity = holdings.filter((h) => !isMutualFundHolding(h));
+  let engine1Total = 0;
+  let engine1EquityPnl = 0;
+  let engine1MfPnl = 0;
+  for (const holding of holdings) {
+    engine1Total += holding.current_value ?? 0;
+    if (isMutualFundHolding(holding)) {
+      engine1MfPnl += holding.pnl ?? 0;
+    } else {
+      engine1EquityPnl += holding.pnl ?? 0;
+    }
+  }
   return {
-    engine1Total: equity.reduce((sum, h) => sum + (h.current_value ?? 0), 0),
-    engine1Pnl: equity.reduce((sum, h) => sum + (h.pnl ?? 0), 0),
+    engine1Total,
+    engine1Pnl: engine1EquityPnl + engine1MfPnl,
+    engine1EquityPnl,
+    engine1MfPnl,
   };
 }
 
 async function fetchRowMetrics(
   profile: Profile
-): Promise<Pick<ClientPnlRow, "engine1Total" | "engine1Pnl" | "engine2" | "margin" | "error">> {
+): Promise<
+  Pick<
+    ClientPnlRow,
+    | "engine1Total"
+    | "engine1Pnl"
+    | "engine1EquityPnl"
+    | "engine1MfPnl"
+    | "engine2"
+    | "margin"
+    | "error"
+  >
+> {
   const brokerLoggedIn = profile.broker_logged_in;
 
   const [holdingsRes, pnlRes, marginRes] = await Promise.allSettled([
@@ -386,6 +435,8 @@ async function fetchRowMetrics(
 
   let engine1Total: number | null = null;
   let engine1Pnl: number | null = null;
+  let engine1EquityPnl: number | null = null;
+  let engine1MfPnl: number | null = null;
   let engine2: PnlSummary | null = null;
   let margin: LiveMargin | null = null;
   const errors: string[] = [];
@@ -398,6 +449,8 @@ async function fetchRowMetrics(
         const e1 = sumHoldingsMetrics(holdings);
         engine1Total = e1.engine1Total;
         engine1Pnl = e1.engine1Pnl;
+        engine1EquityPnl = e1.engine1EquityPnl;
+        engine1MfPnl = e1.engine1MfPnl;
       } else {
         errors.push("holdings");
       }
@@ -432,6 +485,8 @@ async function fetchRowMetrics(
   return {
     engine1Total,
     engine1Pnl,
+    engine1EquityPnl,
+    engine1MfPnl,
     engine2,
     margin,
     error: errors.length > 0 ? `Failed: ${errors.join(", ")}` : undefined,
@@ -443,6 +498,8 @@ type ClientPnlTotals = {
   availableCash: number;
   totalAcValue: number;
   engine1Pnl: number;
+  engine1EquityPnl: number;
+  engine1MfPnl: number;
   engine1Realised: number;
   engine1RealisedCount: number;
   e2YtdGross: number;
@@ -462,6 +519,8 @@ function computeTotals(rows: ClientPnlRow[]): ClientPnlTotals {
     availableCash: 0,
     totalAcValue: 0,
     engine1Pnl: 0,
+    engine1EquityPnl: 0,
+    engine1MfPnl: 0,
     engine1Realised: 0,
     engine1RealisedCount: 0,
     e2YtdGross: 0,
@@ -496,6 +555,12 @@ function computeTotals(rows: ClientPnlRow[]): ClientPnlTotals {
     if (row.engine1Pnl != null) {
       totals.engine1Pnl += row.engine1Pnl;
       included = true;
+    }
+    if (row.engine1EquityPnl != null) {
+      totals.engine1EquityPnl += row.engine1EquityPnl;
+    }
+    if (row.engine1MfPnl != null) {
+      totals.engine1MfPnl += row.engine1MfPnl;
     }
     const e1Realised = row.engine2?.e1_all_time_realised;
     if (e1Realised != null && !Number.isNaN(e1Realised)) {
@@ -557,6 +622,8 @@ function profileToRow(profile: Profile, partial?: Partial<ClientPnlRow>): Client
     status: "idle",
     engine1Total: null,
     engine1Pnl: null,
+    engine1EquityPnl: null,
+    engine1MfPnl: null,
     engine2: null,
     margin: null,
     ...partial,
@@ -581,7 +648,7 @@ function SortableTh({
   const active = activeKey === sortKey;
   const Icon = active ? (dir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
   return (
-    <th className={className}>
+    <th className={`bg-base-100 ${className}`}>
       <button
         type="button"
         className={`inline-flex items-center gap-1 uppercase tracking-wide ${
@@ -610,6 +677,7 @@ export default function AdminClientPnlPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("client");
   const [brokerFilter, setBrokerFilter] = useState<string>("");
+  const [planFilter, setPlanFilter] = useState<string>("");
   const [readyForTradeFilter, setReadyForTradeFilter] = useState<ReadyForTradeFilter>("");
   const [riskFilters, setRiskFilters] = useState<Set<Engine1Risk>>(() => new Set(ALL_RISKS));
   const [marginFilter, setMarginFilter] = useState<MarginFilter>("");
@@ -662,6 +730,8 @@ export default function AdminClientPnlPage() {
                 error: metrics.error,
                 engine1Total: metrics.engine1Total,
                 engine1Pnl: metrics.engine1Pnl,
+                engine1EquityPnl: metrics.engine1EquityPnl,
+                engine1MfPnl: metrics.engine1MfPnl,
                 engine2: metrics.engine2,
                 margin: metrics.margin,
               }
@@ -690,6 +760,7 @@ export default function AdminClientPnlPage() {
       if (debouncedSearch) params.set("search", debouncedSearch);
       if (roleFilter) params.set("user_role", roleFilter);
       if (brokerFilter) params.set("broker_name", brokerFilter);
+      if (planFilter) params.set("subscription_plan", planFilter);
 
       const res = await authFetch(`profiles/?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load profiles");
@@ -706,7 +777,7 @@ export default function AdminClientPnlPage() {
       setRows([]);
       setLoadingProfiles(false);
     }
-  }, [debouncedSearch, roleFilter, brokerFilter, refreshRows]);
+  }, [debouncedSearch, roleFilter, brokerFilter, planFilter, refreshRows]);
 
   useEffect(() => {
     void loadProfilesAndMetrics();
@@ -781,16 +852,15 @@ export default function AdminClientPnlPage() {
   const showTotals = !loadingProfiles && visibleRows.length > 0;
 
   return (
-    <div className="p-4 md:p-6 lg:p-8">
-      <div className="mb-6">
-        <div className="flex items-center gap-2">
-          <IndianRupee className="h-6 w-6 text-primary" aria-hidden />
-          <h1 className="text-2xl font-bold">Client PnL</h1>
-        </div>
-      </div>
+    <div
+      className={`px-4 pt-4 pb-1 md:px-6 md:pt-6 md:pb-2 lg:px-8 lg:pt-8 lg:pb-2 ${
+        activeTab === "clients" ? "flex h-[100dvh] flex-col overflow-hidden" : ""
+      }`}
+    >
+      <h1 className="sr-only">Client PnL</h1>
 
       <div
-        className="mb-5 inline-flex w-full flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
+        className="mb-5 inline-flex w-full shrink-0 flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
         role="tablist"
         aria-label="Client PnL views"
       >
@@ -840,8 +910,9 @@ export default function AdminClientPnlPage() {
         id="client-pnl-panel-clients"
         role="tabpanel"
         aria-labelledby="client-pnl-tab-clients"
+        className="flex min-h-0 flex-1 flex-col"
       >
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex shrink-0 flex-wrap items-center gap-2">
         <label className="input input-bordered input-sm flex w-full items-center gap-2 sm:w-64">
           <Search className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
           <input
@@ -874,6 +945,19 @@ export default function AdminClientPnlPage() {
           aria-label="Filter by broker"
         >
           {BROKER_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value || "all"} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={planFilter}
+          onChange={(e) => setPlanFilter(e.target.value)}
+          className="select select-bordered select-sm h-9 w-32"
+          aria-label="Filter by plan type"
+        >
+          {PLAN_FILTER_OPTIONS.map((opt) => (
             <option key={opt.value || "all"} value={opt.value}>
               {opt.label}
             </option>
@@ -942,12 +1026,12 @@ export default function AdminClientPnlPage() {
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-base-300 bg-base-100 shadow-sm">
+      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-base-300 bg-base-100 shadow-sm">
         <table className="table table-zebra table-sm md:table-md">
-          <thead>
+          <thead className="sticky top-0 z-40">
             {showTotals ? (
-              <tr className="border-b border-primary/25 bg-primary/5 text-sm normal-case">
-                <th className="min-w-[12rem] text-left align-middle font-semibold text-base-content">
+              <tr className="border-b border-primary/25 bg-primary/5 text-sm normal-case [&>th]:bg-[color-mix(in_oklab,var(--color-primary)_5%,var(--color-base-100))]">
+                <th className={`min-w-[12rem] text-left align-middle font-semibold text-base-content ${STICKY_CLIENT_INFO_COL} bg-[color-mix(in_oklab,var(--color-primary)_5%,var(--color-base-100))]`}>
                   <span>All clients total</span>
                   <span className="mt-0.5 block text-[10px] font-normal text-base-content/50">
                     {anyLoading
@@ -984,6 +1068,8 @@ export default function AdminClientPnlPage() {
                     <E1PnlCell
                       compact
                       pnl={totals.engine1Pnl}
+                      equityMtm={totals.engine1EquityPnl}
+                      mfMtm={totals.engine1MfPnl}
                       realised={
                         totals.engine1RealisedCount > 0 ? totals.engine1Realised : null
                       }
@@ -1029,14 +1115,14 @@ export default function AdminClientPnlPage() {
                 <th className="w-12" aria-hidden />
               </tr>
             ) : null}
-            <tr className="text-xs uppercase tracking-wide text-base-content/60">
+            <tr className="text-xs uppercase tracking-wide text-base-content/60 [&>th]:bg-base-100">
               <SortableTh
                 label="Client info"
                 sortKey="clientId"
                 activeKey={sortKey}
                 dir={sortDir}
                 onSort={handleSort}
-                className="min-w-[12rem] text-left"
+                className={`min-w-[12rem] text-left ${STICKY_CLIENT_INFO_COL}`}
               />
               <SortableTh
                 label="Risk"
@@ -1130,7 +1216,7 @@ export default function AdminClientPnlPage() {
                 dir={sortDir}
                 onSort={handleSort}
               />
-              <th className="w-12" />
+              <th className="w-12 bg-base-100" />
             </tr>
           </thead>
           <tbody>
@@ -1154,8 +1240,8 @@ export default function AdminClientPnlPage() {
               visibleRows.map((row) => {
                 const risk = asRisk(row.riskProfile);
                 return (
-                <tr key={row.profileId}>
-                  <td className="min-w-[12rem] max-w-[18rem]">
+                <tr key={row.profileId} className="group">
+                  <td className={`min-w-[12rem] max-w-[18rem] ${STICKY_CLIENT_INFO_COL} group-even:bg-base-200`}>
                     <div className="flex flex-col gap-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {row.readyForTrade ? (
@@ -1267,6 +1353,8 @@ export default function AdminClientPnlPage() {
                     ) : (
                       <E1PnlCell
                         pnl={row.engine1Pnl}
+                        equityMtm={row.engine1EquityPnl}
+                        mfMtm={row.engine1MfPnl}
                         realised={row.engine2?.e1_all_time_realised}
                       />
                     )}
@@ -1327,7 +1415,7 @@ export default function AdminClientPnlPage() {
       </div>
 
       {rows.some((r) => r.status === "error") ? (
-        <p className="mt-2 text-xs text-warning">
+        <p className="mt-2 shrink-0 text-xs text-warning">
           Some rows could not load all metrics (broker session, API limits, or missing data). Use per-row refresh to retry.
         </p>
       ) : null}
