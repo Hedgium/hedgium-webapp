@@ -4,7 +4,6 @@ import { authFetch } from "@/utils/api";
 import useAlert from "@/hooks/useAlert";
 import {
   CalendarDays,
-  CandlestickChart,
   Eye,
   FileText,
   Package,
@@ -131,7 +130,6 @@ function normalizeNext(next: string | null): string | null {
 
 export default function AdminMarketPage() {
   const [activeTab, setActiveTab] = useState<MarketTabId>("strike-steps");
-  const activeTabMeta = MARKET_TABS.find((t) => t.id === activeTab)!;
 
   const [strikeRows, setStrikeRows] = useState<StrikeStep[]>([]);
   const [strikeNextPage, setStrikeNextPage] = useState<string | null>(null);
@@ -727,21 +725,7 @@ export default function AdminMarketPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto lg:px-8">
-      <header className="mb-6">
-        <div className="flex items-start gap-3">
-          <div className="shrink-0 rounded-xl bg-primary/10 p-2.5">
-            <CandlestickChart className="size-6 text-primary" aria-hidden />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-base-content">
-              Market
-            </h1>
-            <p className="mt-1 text-sm text-base-content/55">
-              {activeTabMeta.description}
-            </p>
-          </div>
-        </div>
-      </header>
+      <h1 className="sr-only">Market</h1>
 
       <div
         className="mb-5 inline-flex w-full flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
