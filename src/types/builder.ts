@@ -101,7 +101,7 @@ export interface StrategyBuilder {
     /** When set, replaces each profile's order value factor for batching. */
     order_value_factor?: number | null;
     adjustment_required?: boolean;
-    /** When false, orders for this builder are placed in a single batch. */
+    /** When false, buys fill before sells and each order is capped at 20 lots. */
     batch_required?: boolean;
     auto_approve_adjustments?: boolean;
     auto_approve_max?: number | null;
