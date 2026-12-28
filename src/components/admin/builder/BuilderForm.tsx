@@ -595,7 +595,13 @@ export default function BuilderForm({
             return;
         }
         try {
-            const exchange = formData.exchange || 'NFO';
+            // Match the exchange create_legs_from_preset uses for mixed builders.
+            const exchange =
+                formData.exchange === 'NFO_BFO'
+                    ? 'NFO'
+                    : formData.exchange === 'MCX_NCO'
+                        ? 'MCX'
+                        : formData.exchange || 'NFO';
             const exRes = await authFetch('optionchain/expiries/', {}, {
                 underlying_symbol: symbol,
                 exchange,
