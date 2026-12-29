@@ -23,21 +23,24 @@ export type E2PnlSummary = {
   e1_hedgium_managed?: boolean;
   week_pnl: number;
   week_pnl_pct?: number | null;
-  /** Average total account value used as the week % base. */
+  /** E2 week % base: avg TAV if E1 managed, else avg utilised+net. */
   week_dav?: number | null;
   /** Current calendar month E2 PnL */
   pnl: number;
   pnl_pct?: number | null;
-  /** Average total account value used as the month % base. */
+  /** E2 month % base: avg TAV if E1 managed, else avg utilised+net. */
   month_dav?: number | null;
   quarter_pnl: number;
   quarter_pnl_pct?: number | null;
+  /** E2 quarter % base: avg TAV if E1 managed, else avg utilised+net. */
   quarter_dav?: number | null;
   ytd_pnl: number;
   ytd_pnl_pct?: number | null;
+  /** E2 YTD % base: avg TAV if E1 managed, else avg utilised+net. */
   ytd_dav?: number | null;
   all_time_pnl: number;
   all_time_pnl_pct?: number | null;
+  /** E2 all-time % base: avg TAV if E1 managed, else avg utilised+net. */
   all_time_dav?: number | null;
   /** E1 % bases (always avg total account value over the E1 window). */
   e1_week_dav?: number | null;
