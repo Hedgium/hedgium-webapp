@@ -6,7 +6,7 @@ import { authFetch } from "@/utils/api";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import useAlert from "@/hooks/useAlert";
 import { RotateCw, Plus, X, LayoutList, Zap, GitCompare, ExternalLink } from "lucide-react";
-// import Link from "next/link";
+import Link from "next/link";
 
 // Lazy load + prefetch so first open is not blocked on the JS chunk.
 const loadTradeCycleDetailsModal = () => import("./TradeCycleDetailsModal");
@@ -117,13 +117,31 @@ type TradeCyclesProps = {
   trade_cycles: TradeCycle[];
   fetchTradeCycles: () => Promise<TradeCycle[] | void> | TradeCycle[] | void;
   multiplierAllowed?: boolean;
+  strategyCompleted?: boolean;
 };
+
+type SplitResult = {
+  strategy_id: number;
+  builder_id: number;
+};
+
+export function canSplitSelectedCycles(
+  selectedCycles: number[],
+  tradeCycles: Array<{ id: number; is_master?: boolean | null }>,
+  strategyCompleted = false
+): boolean {
+  if (strategyCompleted || selectedCycles.length === 0) return false;
+  return !tradeCycles.some(
+    (cycle) => selectedCycles.includes(cycle.id) && Boolean(cycle.is_master)
+  );
+}
 
 export default function TradeCycles({
   id,
   trade_cycles,
   fetchTradeCycles,
   multiplierAllowed = false,
+  strategyCompleted = false,
 }: TradeCyclesProps) {
   const [selectedCycles, setSelectedCycles] = useState<number[]>([]);
   const [selectedProfiles, setSelectedProfiles] = useState<number[]>([]);
@@ -149,6 +167,10 @@ export default function TradeCycles({
   // Modal state
   const [showModal, setShowModal] = useState(false);
   const [showAddCyclesModal, setShowAddCyclesModal] = useState(false);
+  const [showSplitModal, setShowSplitModal] = useState(false);
+  const [splitMasterId, setSplitMasterId] = useState<number | null>(null);
+  const [isSplitting, setIsSplitting] = useState(false);
+  const [splitResult, setSplitResult] = useState<SplitResult | null>(null);
   const [isAddingCycles, setIsAddingCycles] = useState(false);
   const [selectedTradeCycleId, setSelectedTradeCycleId] = useState<number | null>(null);
   const [selectedTradeCycle, setSelectedTradeCycle] = useState<{ id: number; profile_id?: number } | null>(null);
@@ -267,6 +289,81 @@ export default function TradeCycles({
       fetchTradeCycles();
     } catch (error) {
       console.error("Delete error:", error);
+    }
+  }
+
+  const selectedCycleRows = trade_cycles.filter((cycle) =>
+    selectedCycles.includes(cycle.id)
+  );
+  const splitMasterCandidates = selectedCycleRows.filter(
+    (cycle) => (cycle.profile?.quantity_multiplier ?? 1) === 1
+  );
+  const splitDisabled = !canSplitSelectedCycles(
+    selectedCycles,
+    trade_cycles,
+    strategyCompleted
+  );
+
+  function openSplitModal() {
+    if (splitDisabled) {
+      if (strategyCompleted) {
+        alert.error("Completed strategies cannot be split.");
+      } else if (selectedCycles.length === 0) {
+        alert.error("Select at least one trade cycle.");
+      } else {
+        alert.error("The original master cycle cannot be moved.");
+      }
+      return;
+    }
+    const defaultMaster = splitMasterCandidates[0]?.id ?? null;
+    setSplitMasterId(defaultMaster);
+    setSplitResult(null);
+    setShowSplitModal(true);
+  }
+
+  function closeSplitModal() {
+    if (isSplitting) return;
+    setShowSplitModal(false);
+    setSplitResult(null);
+    setSplitMasterId(null);
+  }
+
+  async function splitSelectedCycles() {
+    if (!splitMasterId) {
+      alert.error("Pick a new master cycle.");
+      return;
+    }
+    setIsSplitting(true);
+    try {
+      const res = await authFetch(`myadmin/strategies/${id}/split-cycles/`, {
+        method: "POST",
+        body: JSON.stringify({
+          cycle_ids: selectedCycles,
+          new_master_cycle_id: splitMasterId,
+        }),
+      });
+      const data = (await res.json()) as {
+        status?: string;
+        message?: string;
+        strategy_id?: number;
+        builder_id?: number;
+      };
+      if (!res.ok || !data.strategy_id || !data.builder_id) {
+        throw new Error(data.message || "Split failed");
+      }
+      setSplitResult({
+        strategy_id: data.strategy_id,
+        builder_id: data.builder_id,
+      });
+      setSelectedCycles([]);
+      await fetchTradeCycles();
+      alert.success("Trade cycles moved to the new strategy.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Split failed";
+      alert.error(message);
+    } finally {
+      setIsSplitting(false);
     }
   }
 
@@ -1137,10 +1234,123 @@ export default function TradeCycles({
         </div>
       </div>
 
-      {/* Delete button */}
-      <button onClick={deleteTradeCycles} className="btn btn-error btn-sm ">
-        Remove Selected Cycles
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={openSplitModal}
+          disabled={splitDisabled}
+          className="btn btn-outline btn-sm"
+          title={
+            strategyCompleted
+              ? "Completed strategies cannot be split"
+              : "Move selected follower cycles onto a duplicate strategy"
+          }
+        >
+          Split selected cycles
+        </button>
+        <button onClick={deleteTradeCycles} className="btn btn-error btn-sm ">
+          Remove Selected Cycles
+        </button>
+      </div>
+
+      {showSplitModal && (
+        <div className="modal modal-open">
+          <div className="modal-box w-11/12 max-w-lg">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-semibold text-lg">Split selected cycles</h3>
+              <button
+                type="button"
+                onClick={closeSplitModal}
+                className="btn btn-ghost btn-sm btn-circle"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {splitResult ? (
+              <div className="space-y-3">
+                <p className="text-sm text-base-content/80">
+                  Cycles moved. Change size later with an adjustment on the new
+                  strategy.
+                </p>
+                <Link
+                  href={`/admin/strategy/${splitResult.strategy_id}`}
+                  className="btn btn-primary btn-sm"
+                >
+                  Open new strategy #{splitResult.strategy_id}
+                </Link>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm text-base-content/70 mb-3">
+                  Selected cycles will move to a duplicate builder and strategy
+                  with the current book. No orders are placed. Increase or
+                  decrease size afterwards on the new strategy.
+                </p>
+                <ul className="mb-4 space-y-2">
+                  {selectedCycleRows.map((cycle) => {
+                    const multiplier = cycle.profile?.quantity_multiplier ?? 1;
+                    const canBeMaster = multiplier === 1;
+                    return (
+                      <li
+                        key={cycle.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-base-300 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">
+                            {cycle.client.username} #{cycle.id}
+                          </p>
+                          <p className="text-xs text-base-content/60">
+                            Qty x{multiplier}
+                          </p>
+                        </div>
+                        <label className="label cursor-pointer gap-2 py-0">
+                          <span className="label-text text-xs">New master</span>
+                          <input
+                            type="radio"
+                            name="split-master"
+                            className="radio radio-sm radio-primary"
+                            checked={splitMasterId === cycle.id}
+                            disabled={!canBeMaster}
+                            onChange={() => setSplitMasterId(cycle.id)}
+                          />
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {splitMasterCandidates.length === 0 && (
+                  <p className="mb-3 text-sm text-warning">
+                    Pick cycles whose profile quantity multiplier is 1 so one
+                    can be the new master.
+                  </p>
+                )}
+                <div className="modal-action">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={closeSplitModal}
+                    disabled={isSplitting}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={splitSelectedCycles}
+                    disabled={isSplitting || splitMasterId == null}
+                  >
+                    {isSplitting ? (
+                      <span className="loading loading-spinner loading-xs" />
+                    ) : null}
+                    Split and move
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Trade Cycle Details Modal */}
       {showModal && selectedTradeCycleId && (

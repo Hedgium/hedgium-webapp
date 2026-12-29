@@ -724,6 +724,7 @@ export default function StrategyDetailPage() {
               trade_cycles={trade_cycles}
               fetchTradeCycles={fetchTradeCycles}
               multiplierAllowed={strategy?.multiplier_allowed}
+              strategyCompleted={strategy?.completed}
             />
           )}
         </div>
