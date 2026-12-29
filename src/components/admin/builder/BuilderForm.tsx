@@ -595,7 +595,13 @@ export default function BuilderForm({
             return;
         }
         try {
-            const exchange = formData.exchange || 'NFO';
+            // Match the exchange create_legs_from_preset uses for mixed builders.
+            const exchange =
+                formData.exchange === 'NFO_BFO'
+                    ? 'NFO'
+                    : formData.exchange === 'MCX_NCO'
+                        ? 'MCX'
+                        : formData.exchange || 'NFO';
             const exRes = await authFetch('optionchain/expiries/', {}, {
                 underlying_symbol: symbol,
                 exchange,
@@ -1369,7 +1375,7 @@ export default function BuilderForm({
                     <label className="label cursor-pointer justify-start gap-4 py-0">
                         <span className="label-text text-sm font-medium text-base-content/80 flex items-center gap-1">
                             Batch required
-                            <span className="tooltip tooltip-right" data-tip="When off, entry, exit, match, and position-adjust orders are placed in one batch instead of being split by order value.">
+                            <span className="tooltip tooltip-right" data-tip="When off, entry, exit, and match orders fill all buys before sending sells, and each order, including position adjustments, is capped at 20 lots.">
                                 <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-base-300 text-base-content text-[10px] font-bold cursor-default select-none">i</span>
                             </span>
                         </span>
