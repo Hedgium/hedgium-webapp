@@ -89,6 +89,13 @@ function e1InfoTip(
   return parts.join(" ");
 }
 
+/** E2 % base: margin avg when E1 is self-managed, else daily avg account value. */
+function e2InfoTip(selfManaged: boolean, dav: number | null): string | undefined {
+  if (dav == null || Number.isNaN(dav)) return undefined;
+  const label = selfManaged ? "Margin Avg" : "Daily Avg";
+  return `${label}: ₹${formatPnlAmount(dav)}`;
+}
+
 function pnlPctFromDav(
   pnl: number | null | undefined,
   dav: number | null | undefined
@@ -169,6 +176,7 @@ export default function PnlSummarySection({
       e2: number,
       e2Pct: number | null | undefined,
       e2Charges: number | null | undefined,
+      e2Dav: number | null | undefined,
       e1: number | null | undefined,
       e1Pct: number | null | undefined,
       combined: number | null | undefined,
@@ -188,6 +196,7 @@ export default function PnlSummarySection({
           pct: e2NetPct,
           gross: e2,
           charges,
+          infoTip: e2InfoTip(selfManaged, e2Dav ?? null),
         },
       ];
       if (e1 != null) {
@@ -245,6 +254,7 @@ export default function PnlSummarySection({
           pnlSummary.pnl ?? 0,
           pnlSummary.pnl_pct,
           pnlSummary.charges,
+          pnlSummary.month_dav,
           pnlSummary.e1_month_pnl,
           pnlSummary.e1_month_pnl_pct,
           pnlSummary.combined_month_pnl,
@@ -264,6 +274,7 @@ export default function PnlSummarySection({
           pnlSummary.quarter_pnl ?? 0,
           pnlSummary.quarter_pnl_pct,
           pnlSummary.quarter_charges,
+          pnlSummary.quarter_dav,
           pnlSummary.e1_quarter_pnl,
           pnlSummary.e1_quarter_pnl_pct,
           pnlSummary.combined_quarter_pnl,
@@ -283,6 +294,7 @@ export default function PnlSummarySection({
           pnlSummary.ytd_pnl ?? 0,
           pnlSummary.ytd_pnl_pct,
           pnlSummary.ytd_charges,
+          pnlSummary.ytd_dav,
           pnlSummary.e1_ytd_pnl,
           pnlSummary.e1_ytd_pnl_pct,
           pnlSummary.combined_ytd_pnl,
@@ -303,6 +315,7 @@ export default function PnlSummarySection({
           pnlSummary.all_time_pnl ?? 0,
           pnlSummary.all_time_pnl_pct,
           pnlSummary.all_time_charges,
+          pnlSummary.all_time_dav,
           pnlSummary.e1_all_time_pnl,
           pnlSummary.e1_all_time_pnl_pct,
           pnlSummary.combined_all_time_pnl,
@@ -373,11 +386,7 @@ export default function PnlSummarySection({
                     {line.infoTip ? (
                       <button
                         type="button"
-                        className={`tooltip z-30 cursor-pointer inline-flex text-base-content/45 hover:text-base-content/70 before:z-30 before:max-w-[14rem] before:text-left before:whitespace-normal before:px-3 before:py-2 before:normal-case before:tracking-normal after:z-30 ${
-                          tile.key === "month" || tile.key === "ytd"
-                            ? "tooltip-right"
-                            : "tooltip-left"
-                        }`}
+                        className="tooltip tooltip-right z-30 cursor-pointer inline-flex text-base-content/45 hover:text-base-content/70 before:z-30 before:max-w-[14rem] before:text-left before:whitespace-normal before:px-3 before:py-2 before:normal-case before:tracking-normal after:z-30"
                         data-tip={line.infoTip}
                         aria-label={line.infoTip}
                       >
