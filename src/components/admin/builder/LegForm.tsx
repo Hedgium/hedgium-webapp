@@ -431,7 +431,9 @@ export default function LegForm({ initialData, builderId, onSubmit, onCancel, ex
         if (!inputValue) return [];
         try {
             const instrumentType = isCommodityExchange ? 'FUT' : 'EQ';
-            const exchangeParam = isCommodityExchange ? '&exchange=' + encodeURIComponent(effectiveExchange) : '';
+            // MCX_NCO builders always use the MCX future as the underlying.
+            const underlyingExchange = exchange === 'MCX_NCO' ? 'MCX' : effectiveExchange;
+            const exchangeParam = isCommodityExchange ? '&exchange=' + encodeURIComponent(underlyingExchange) : '';
             const response = await authFetch('market/instruments/search/?instrument_type=' + instrumentType + '&q=' + encodeURIComponent(inputValue) + exchangeParam);
             const data = await response.json();
             return data.map((item: InstrumentSearchResult) => ({

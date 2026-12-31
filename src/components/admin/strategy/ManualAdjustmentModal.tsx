@@ -472,7 +472,8 @@ export default function ManualAdjustmentModal({
         if (!token) {
             const commodity = legExchange === "MCX" || legExchange === "NCO";
             const instrumentType = commodity ? "FUT" : "EQ";
-            const exchangeParam = commodity ? `&exchange=${encodeURIComponent(legExchange)}` : "";
+            const underlyingExchange = exchange === "MCX_NCO" ? "MCX" : legExchange;
+            const exchangeParam = commodity ? `&exchange=${encodeURIComponent(underlyingExchange)}` : "";
             try {
                 const res = await authFetch(
                     `market/instruments/search/?instrument_type=${instrumentType}&q=${encodeURIComponent(symbol)}${exchangeParam}`

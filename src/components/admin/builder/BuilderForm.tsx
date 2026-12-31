@@ -505,7 +505,7 @@ export default function BuilderForm({
                 formData.exchange === 'MCX' || formData.exchange === 'NCO'
                     ? `&exchange=${formData.exchange}`
                     : formData.exchange === 'MCX_NCO'
-                        ? '&exchange=MCX,NCO'
+                        ? '&exchange=MCX'
                         : '';
             const response = await authFetch(
                 `market/instruments/search/?instrument_type=${instrumentType}&q=${encodeURIComponent(inputValue)}${exchangeParam}`
