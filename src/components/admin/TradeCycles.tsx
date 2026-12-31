@@ -90,6 +90,7 @@ type SearchProfile = {
 };
 
 const LIVE_MARGIN_FETCH_CONCURRENCY = 4;
+const COMPARE_ALL_CONCURRENCY = 8;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -634,18 +635,25 @@ export default function TradeCycles({
     setCompareAllStatus(
       Object.fromEntries(nonMasterCycles.map((c) => [c.id, "running"]))
     );
-    for (const cycle of nonMasterCycles) {
-      const result = await runSingleCompare(cycle.id);
-      setCompareAllStatus((prev) => ({
-        ...prev,
-        [cycle.id]: result === null
-          ? "error"
-          : hasActionRequired(result)
-          ? "action_required"
-          : "no_action",
-      }));
+    try {
+      await mapWithConcurrency(
+        nonMasterCycles,
+        COMPARE_ALL_CONCURRENCY,
+        async (cycle) => {
+          const result = await runSingleCompare(cycle.id);
+          setCompareAllStatus((prev) => ({
+            ...prev,
+            [cycle.id]: result === null
+              ? "error"
+              : hasActionRequired(result)
+              ? "action_required"
+              : "no_action",
+          }));
+        }
+      );
+    } finally {
+      setComparingAll(false);
     }
-    setComparingAll(false);
   }
 
   async function handleCompareMaster(cycleId: number) {
