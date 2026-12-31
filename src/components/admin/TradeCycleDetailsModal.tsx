@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, type FormEvent } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type FormEvent } from "react";
 import dynamic from "next/dynamic";
 import { authFetch } from "@/utils/api";
 import type { LucideIcon } from "lucide-react";
@@ -19,7 +19,6 @@ import {
 import useAlert from "@/hooks/useAlert";
 import PositionsTable, { Position } from "../positions/PositionsTable";
 import UnmappedOrdersTable, { UnmappedOrder } from "../positions/UnmappedOrdersTable";
-import PositionsSummary from "../positions/PositionsSummary";
 import TradeCycleDetailsModalSkeleton from "@/components/skeletons/TradeCycleDetailsModalSkeleton";
 import { formatMoneyIN } from "@/utils/formatNumber";
 import {
@@ -39,6 +38,12 @@ const OrderHistoryModal = dynamic(
 );
 
 type CycleDetailsTab = "positions" | "orders" | "stored";
+type OptionSideFilter = "all" | "CE" | "PE";
+
+function matchesOptionSide(pos: Position, side: OptionSideFilter): boolean {
+    if (side === "all") return true;
+    return (pos.option_type || "").trim().toUpperCase() === side;
+}
 
 const CYCLE_TAB_CONFIG: {
     id: CycleDetailsTab;
@@ -85,6 +90,25 @@ interface UnderlyingMarket {
     atm: number | null;
 }
 
+function storedPnlLine(
+    positions: Position[],
+    totals: TradeCycleDetails["totals"] | null | undefined,
+    useBackendTotals: boolean
+) {
+    if (useBackendTotals && totals) {
+        return {
+            total: totals.pnl_total ?? 0,
+            realised: totals.realised_total ?? 0,
+            unrealised: totals.unrealised_total ?? 0,
+        };
+    }
+    return {
+        total: positions.reduce((acc, pos) => acc + (pos.pnl || 0), 0),
+        realised: positions.reduce((acc, pos) => acc + (pos.realised_total || 0), 0),
+        unrealised: positions.reduce((acc, pos) => acc + (pos.unrealised_total ?? 0), 0),
+    };
+}
+
 interface PositionTradeRow {
     id: number;
     instrument: string;
@@ -128,6 +152,11 @@ interface TradeCycleDetailsModalProps {
     tradeCycleId: number;
     tradeCycle?: { id: number; profile_id?: number } | null;
     onClose: () => void;
+    embedded?: boolean;
+    /** When set, this panel shows only that section and hides its own tab bar. */
+    section?: CycleDetailsTab;
+    /** Row counts for the live book. Null until that fetch has finished. */
+    onLiveCounts?: (counts: { positions: number | null; orders: number | null }) => void;
 }
 
 const TERMINAL_ORDER_STATUSES = new Set([
@@ -315,13 +344,18 @@ export default function TradeCycleDetailsModal({
     tradeCycleId,
     tradeCycle,
     onClose,
+    embedded = false,
+    section,
+    onLiveCounts,
 }: TradeCycleDetailsModalProps) {
     const [data, setData] = useState<TradeCycleDetails | null>(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [refreshingStored, setRefreshingStored] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<CycleDetailsTab>("positions");
+    const [internalTab, setInternalTab] = useState<CycleDetailsTab>("positions");
+    const activeTab = section ?? internalTab;
+    const [optionSide, setOptionSide] = useState<OptionSideFilter>("all");
 
     const [tradesPanel, setTradesPanel] = useState<{
         positionId: number;
@@ -346,6 +380,7 @@ export default function TradeCycleDetailsModal({
 
     const [liveOrders, setLiveOrders] = useState<LiveOrder[]>([]);
     const [loadingLiveOrders, setLoadingLiveOrders] = useState(false);
+    const [liveOrdersReady, setLiveOrdersReady] = useState(false);
     const [liveOrdersError, setLiveOrdersError] = useState<string | null>(null);
     const [selectedLiveOrder, setSelectedLiveOrder] = useState<LiveOrder | null>(null);
     const [showModifyOrderForm, setShowModifyOrderForm] = useState(false);
@@ -435,6 +470,7 @@ export default function TradeCycleDetailsModal({
             const pid = resolvedProfileId ?? tradeCycle?.profile_id ?? details?.trade_cycle?.profile_id;
             if (!pid || !details) {
                 setLiveOrders([]);
+                setLiveOrdersReady(true);
                 return;
             }
 
@@ -472,6 +508,7 @@ export default function TradeCycleDetailsModal({
                 );
             } finally {
                 setLoadingLiveOrders(false);
+                setLiveOrdersReady(true);
             }
         },
         [tradeCycle?.profile_id]
@@ -806,13 +843,18 @@ export default function TradeCycleDetailsModal({
         }
     }
 
+    const skipStoredTabRefresh = useRef(true);
+
     useEffect(() => {
-        setActiveTab("positions");
+        skipStoredTabRefresh.current = true;
+        setInternalTab("positions");
+        setOptionSide("all");
         setData(null);
         setLoading(true);
         setLoadingLivePositions(true);
         setLivePositionsRaw([]);
         setLiveOrders([]);
+        setLiveOrdersReady(false);
         let cancelled = false;
         (async () => {
             const knownProfileId = tradeCycle?.profile_id;
@@ -877,18 +919,71 @@ export default function TradeCycleDetailsModal({
         () => displayPositions.filter((pos) => pos.quantity !== 0).length,
         [displayPositions]
     );
+    const filteredLivePositions = useMemo(
+        () => displayPositions.filter((pos) => matchesOptionSide(pos, optionSide)),
+        [displayPositions, optionSide]
+    );
+    const filteredStoredPositions = useMemo(
+        () => (data?.positions ?? []).filter((pos) => matchesOptionSide(pos, optionSide)),
+        [data?.positions, optionSide]
+    );
+    const storedPnl = useMemo(
+        () =>
+            storedPnlLine(
+                filteredStoredPositions,
+                data?.totals,
+                optionSide === "all"
+            ),
+        [filteredStoredPositions, data?.totals, optionSide]
+    );
+    const optionFilterEmpty =
+        optionSide === "all" ? "No positions yet." : `No ${optionSide} positions.`;
     const openLiveOrderCount = useMemo(
         () => liveOrders.filter(isOpenLiveOrder).length,
         [liveOrders]
     );
+    const onLiveCountsRef = useRef(onLiveCounts);
+    onLiveCountsRef.current = onLiveCounts;
+
+    useEffect(() => {
+        if (skipStoredTabRefresh.current) {
+            skipStoredTabRefresh.current = false;
+            return;
+        }
+        if (activeTab !== "stored") return;
+        if (!profileId) return;
+        void refreshStoredPnl();
+        // Refresh when the user switches onto All positions, not on the open fetch.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, tradeCycleId]);
+
+    useEffect(() => {
+        if (!embedded) return;
+        onLiveCountsRef.current?.({
+            positions: loading || loadingLivePositions ? null : displayPositions.length,
+            orders: loading || !liveOrdersReady ? null : liveOrders.length,
+        });
+    }, [
+        embedded,
+        loading,
+        loadingLivePositions,
+        liveOrdersReady,
+        displayPositions.length,
+        liveOrders.length,
+    ]);
 
     return (
         <div
-            className="fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="trade-cycle-details-title"
+            className={
+                embedded
+                    ? "relative flex min-h-0 flex-col bg-base-100"
+                    : "fixed inset-0 z-[1000] flex min-h-0 flex-col bg-base-100 shadow-2xl"
+            }
+            role={embedded ? undefined : "dialog"}
+            aria-modal={embedded ? undefined : "true"}
+            aria-labelledby={embedded ? undefined : "trade-cycle-details-title"}
         >
+            {!embedded ? (
             <header className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 px-4 py-3">
                 <div className="min-w-0">
                     <h3 id="trade-cycle-details-title" className="truncate text-lg font-semibold">
@@ -925,9 +1020,15 @@ export default function TradeCycleDetailsModal({
                     <X size={20} />
                 </button>
             </header>
+            ) : null}
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                {loading && !data && <TradeCycleDetailsModalSkeleton />}
+            <div className={embedded ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto p-4"}>
+                {loading && !data && (
+                    <TradeCycleDetailsModalSkeleton
+                        showTabs={section == null}
+                        showPnl={activeTab === "stored"}
+                    />
+                )}
 
                 {error && (
                     <div className="alert alert-error mb-4">
@@ -937,6 +1038,7 @@ export default function TradeCycleDetailsModal({
 
                 {!loading && data && (
                     <>
+                        {section == null ? (
                         <div className="mb-4">
                             <div
                                 role="tablist"
@@ -961,7 +1063,7 @@ export default function TradeCycleDetailsModal({
                                             aria-selected={isActive}
                                             aria-controls={`cycle-panel-${id}`}
                                             id={`cycle-tab-${id}`}
-                                            onClick={() => setActiveTab(id)}
+                                            onClick={() => setInternalTab(id)}
                                             className={`flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-base-200 sm:flex-row sm:gap-1.5 sm:px-2 ${
                                                 isActive
                                                     ? "bg-base-100 text-base-content ring-1 ring-base-300/60"
@@ -993,11 +1095,12 @@ export default function TradeCycleDetailsModal({
                                 })}
                             </div>
                         </div>
+                        ) : null}
 
                         <div
                             role="tabpanel"
                             id={`cycle-panel-${activeTab}`}
-                            aria-labelledby={`cycle-tab-${activeTab}`}
+                            aria-labelledby={section == null ? `cycle-tab-${activeTab}` : undefined}
                         >
                             {activeTab === "positions" && (
                                 <div>
@@ -1054,13 +1157,14 @@ export default function TradeCycleDetailsModal({
                                     ) : null}
 
                                     {loadingLivePositions && displayPositions.length === 0 ? (
-                                        <div className="flex justify-center py-8">
-                                            <span className="loading loading-spinner loading-md" />
-                                        </div>
+                                        <TradeCycleDetailsModalSkeleton rowsOnly showPnl={false} />
                                     ) : (
                                         <div className="mb-4 rounded-lg border border-base-300">
                                             <PositionsTable
-                                                positions={displayPositions}
+                                                positions={filteredLivePositions}
+                                                emptyMessage={optionFilterEmpty}
+                                                optionSide={optionSide}
+                                                onOptionSideChange={setOptionSide}
                                                 showAdminTradesAction={true}
                                                 showAdminExitAction={true}
                                                 showGreeks={true}
@@ -1247,34 +1351,58 @@ export default function TradeCycleDetailsModal({
 
                             {activeTab === "stored" && (
                                 <div>
-                                    <div className="mb-3 flex items-center justify-end gap-2">
-                                        <span className="badge badge-outline badge-sm">
-                                            {data.positions.length}{" "}
-                                            {data.positions.length === 1 ? "position" : "positions"}
+                                    <div className="mb-3 flex items-center gap-x-4 text-sm">
+                                        <span className="text-base-content/50">
+                                            Total{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.total >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.total)}
+                                            </span>
+                                        </span>
+                                        <span className="text-base-content/50">
+                                            Realised{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.realised >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.realised)}
+                                            </span>
+                                        </span>
+                                        <span className="text-base-content/50">
+                                            Unrealised{" "}
+                                            <span
+                                                className={`font-semibold tabular-nums ${
+                                                    storedPnl.unrealised >= 0 ? "text-success" : "text-error"
+                                                }`}
+                                            >
+                                                {formatMoneyIN(storedPnl.unrealised)}
+                                            </span>
                                         </span>
                                         <button
                                             onClick={() => void refreshStoredPnl()}
                                             disabled={refreshingStored || !profileId}
-                                            className="btn btn-sm btn-ghost"
-                                            title="Refresh stored positions / PnL"
+                                            className="btn btn-ghost btn-xs ml-auto"
+                                            title="Refresh PnL"
                                             type="button"
+                                            aria-label="Refresh PnL"
                                         >
                                             <RefreshCw
-                                                size={16}
+                                                size={14}
                                                 className={refreshingStored ? "animate-spin" : ""}
                                             />
                                         </button>
                                     </div>
 
-                                    <PositionsSummary
-                                        positions={data.positions}
-                                        totals={data.totals || null}
-                                        className="mb-4"
-                                    />
-
                                     <div className="mb-4 rounded-lg border border-base-300">
                                         <PositionsTable
-                                            positions={data.positions}
+                                            positions={filteredStoredPositions}
+                                            emptyMessage={optionFilterEmpty}
+                                            optionSide={optionSide}
+                                            onOptionSideChange={setOptionSide}
                                             showAdminTradesAction={true}
                                             showAdminExitAction={true}
                                             showGreeks={true}
@@ -1295,11 +1423,13 @@ export default function TradeCycleDetailsModal({
                 )}
             </div>
 
+            {!embedded ? (
             <footer className="flex shrink-0 justify-end border-t border-base-300 px-4 py-3">
                 <button type="button" onClick={onClose} className="btn">
                     Close
                 </button>
             </footer>
+            ) : null}
 
             {tradesPanel ? (
                 <div className="absolute inset-0 z-20 flex flex-col bg-base-100">

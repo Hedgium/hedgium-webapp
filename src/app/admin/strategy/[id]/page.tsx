@@ -1,19 +1,36 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { authFetch } from "@/utils/api";
 import { waitForCeleryTaskComplete } from "@/utils/celeryTask";
 import Adjustments, { type AdjustmentData } from "@/components/admin/Adjustments";
 import Link from "next/link";
-import TradeCycles from "@/components/admin/TradeCycles";
+import TradeCycles, { type TradeCycle } from "@/components/admin/TradeCycles";
 import { formatDateTimeMinutes } from "@/utils/formatDate";
 import { formatLakhsIN, formatMoneyIN } from "@/utils/formatNumber";
 import useAlert from "@/hooks/useAlert";
-import { CheckCircle, ChevronLeft, Layers, LineChart, Table2, Activity, RotateCcw, RotateCw } from "lucide-react";
+import { useVisibilityAwareInterval } from "@/hooks/useVisibilityAwareInterval";
+import {
+  CheckCircle,
+  ChevronLeft,
+  ClipboardList,
+  Database,
+  History,
+  Layers,
+  LineChart,
+  Table2,
+  Activity,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import StrategyAdjustmentsSkeleton from "@/components/skeletons/StrategyAdjustmentsSkeleton";
 import StrategyTradeCyclesSkeleton from "@/components/skeletons/StrategyTradeCyclesSkeleton";
+import TradeCycleDetailsModalSkeleton from "@/components/skeletons/TradeCycleDetailsModalSkeleton";
 import ManualAdjustmentModal, {
   type ManualAdjustmentInitialValues,
 } from "@/components/admin/strategy/ManualAdjustmentModal";
@@ -34,12 +51,37 @@ const BuilderSpreadChartsModal = dynamic(
   { ssr: false, loading: () => null }
 );
 
+const TradeCycleDetailsModal = dynamic(
+  () => import("@/components/admin/TradeCycleDetailsModal"),
+  { ssr: false, loading: () => null }
+);
+
+type StrategyTab =
+  | "positions"
+  | "orders"
+  | "stored"
+  | "cycles"
+  | "adjustments"
+  | "snapshots";
+
+const STRATEGY_TABS: {
+  id: StrategyTab;
+  label: string;
+  icon: LucideIcon;
+}[] = [
+  { id: "positions", label: "Live positions", icon: Wallet },
+  { id: "orders", label: "Live orders", icon: ClipboardList },
+  { id: "stored", label: "All positions", icon: Database },
+  { id: "cycles", label: "Trade cycles", icon: Layers },
+  { id: "adjustments", label: "Adjustments", icon: SlidersHorizontal },
+  { id: "snapshots", label: "Spot snapshot history", icon: History },
+];
+
+
 interface SpotSnapshot {
   underlying: string;
   spot_price: number | string;
   quoted_spot?: number | string | null;
-  future_price?: number | string | null;
-  future_expiry?: string | null;
   captured_at: string;
 }
 
@@ -76,6 +118,17 @@ interface StrategyDetail {
   recent_spot_snapshots?: SpotSnapshot[];
 }
 
+type SpotByUnderlying = Record<string, number>;
+
+const LIVE_SPOTS_POLL_MS = 5_000;
+
+function formatDayChangePct(v: number | string | undefined): string | null {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return null;
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${n.toFixed(2)}%`;
+}
+
 function formatSnapshotAt(iso: string | null | undefined): string | null {
   if (!iso) return null;
   try {
@@ -88,29 +141,24 @@ function formatSnapshotAt(iso: string | null | undefined): string | null {
   }
 }
 
-function StatCell({
+function Metric({
   label,
   value,
-  sub,
+  title,
   valueClassName = "text-base-content",
 }: {
   label: string;
   value: React.ReactNode;
-  sub?: React.ReactNode;
+  title?: string;
   valueClassName?: string;
 }) {
   return (
-    <div className="bg-base-100/70 px-4 py-3.5">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-base-content/45">
+    <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" title={title}>
+      <span className="text-[10px] font-semibold uppercase tracking-wide text-base-content/45">
         {label}
-      </p>
-      <div className={`text-lg font-semibold tabular-nums leading-tight mt-0.5 ${valueClassName}`}>
-        {value}
-      </div>
-      {sub != null && sub !== false && (
-        <p className="text-[10px] text-base-content/50 mt-1 tabular-nums leading-snug">{sub}</p>
-      )}
-    </div>
+      </span>
+      <span className={`text-sm font-semibold tabular-nums ${valueClassName}`}>{value}</span>
+    </span>
   );
 }
 
@@ -138,9 +186,14 @@ function mapAdjustmentToInitial(adj: AdjustmentData): ManualAdjustmentInitialVal
 
 export default function StrategyDetailPage() {
   const [strategy, setStrategy] = useState<StrategyDetail | null>(null);
-  const [trade_cycles, setTradeCycles] = useState([]);
+  const [trade_cycles, setTradeCycles] = useState<TradeCycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [tradeCyclesLoading, setTradeCyclesLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<StrategyTab>("positions");
+  const [bookCounts, setBookCounts] = useState<{
+    positions: number | null;
+    orders: number | null;
+  }>({ positions: null, orders: null });
   const [completingStrategy, setCompletingStrategy] = useState(false);
   const [uncompletingStrategy, setUncompletingStrategy] = useState(false);
   const [manualAdjustmentInitial, setManualAdjustmentInitial] =
@@ -150,6 +203,8 @@ export default function StrategyDetailPage() {
   const [showSpreadCharts, setShowSpreadCharts] = useState(false);
   const [strategyRefreshing, setStrategyRefreshing] = useState(false);
   const [adjustmentsRefreshVersion, setAdjustmentsRefreshVersion] = useState(0);
+  const [liveSpots, setLiveSpots] = useState<SpotByUnderlying>({});
+  const [dayChangePct, setDayChangePct] = useState<SpotByUnderlying>({});
   const alert = useAlert();
 
   const params = useParams<{ id: string }>();
@@ -243,8 +298,9 @@ export default function StrategyDetailPage() {
       setTradeCyclesLoading(true);
       const res = await authFetch(`myadmin/trade-cycles/${id}/?page=1&page_size=100`);
       const data = await res.json();
-      setTradeCycles(data.results);
-      return data.results;
+      const results = (data.results ?? []) as TradeCycle[];
+      setTradeCycles(results);
+      return results;
     } catch (error) {
       console.error("Error fetching trade cycles:", error);
       return [];
@@ -318,10 +374,44 @@ export default function StrategyDetailPage() {
     }
   }
 
-  React.useEffect(() => {
+  const fetchLiveSpots = useCallback(async () => {
+    if (!Number.isFinite(strategyId)) return;
+    try {
+      const res = await authFetch(
+        `myadmin/strategies/spots/?strategy_ids=${encodeURIComponent(String(strategyId))}`
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        strategies?: {
+          strategy_id: number;
+          spots?: SpotByUnderlying;
+          day_change_pct?: SpotByUnderlying;
+        }[];
+      };
+      const row = (data.strategies ?? []).find(
+        (item) => Number(item.strategy_id) === strategyId
+      );
+      setLiveSpots(row?.spots && typeof row.spots === "object" ? row.spots : {});
+      setDayChangePct(
+        row?.day_change_pct && typeof row.day_change_pct === "object"
+          ? row.day_change_pct
+          : {}
+      );
+    } catch (error) {
+      console.error("Error fetching live spots:", error);
+    }
+  }, [strategyId]);
+
+  useEffect(() => {
     fetchStrategyData();
     fetchTradeCycles();
-  }, [id]);
+    void fetchLiveSpots();
+  }, [id, fetchLiveSpots]);
+
+  useVisibilityAwareInterval(() => fetchLiveSpots(), LIVE_SPOTS_POLL_MS, {
+    runImmediately: false,
+    enabled: Number.isFinite(strategyId),
+  });
 
   const pnlColor = (val: number | null) => {
     if (val == null) return "";
@@ -338,13 +428,31 @@ export default function StrategyDetailPage() {
     return Number.isFinite(n) ? n : null;
   };
 
+  const masterCycle = useMemo(
+    () => trade_cycles.find((cycle) => cycle.is_master) ?? null,
+    [trade_cycles]
+  );
+  const cycleSection =
+    activeTab === "positions" || activeTab === "orders" || activeTab === "stored"
+      ? activeTab
+      : null;
+  const tabCount = (id: StrategyTab): number | null => {
+    if (id === "positions") return bookCounts.positions;
+    if (id === "orders") return bookCounts.orders;
+    if (id === "stored") return masterCycle?.no_of_positions ?? null;
+    if (id === "cycles") return trade_cycles.length;
+    if (id === "adjustments") return strategy?.adjustment_count ?? 0;
+    if (id === "snapshots") return strategy?.recent_spot_snapshots?.length ?? 0;
+    return null;
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-base-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="h-8 bg-base-300/60 rounded w-24 mb-6 animate-pulse" />
-          <div className="h-10 bg-base-300/60 rounded w-72 mb-2 animate-pulse" />
-          <div className="h-4 bg-base-300/60 rounded w-40 mb-8 animate-pulse" />
+        <div className="w-full px-3 py-3 sm:px-4">
+          <div className="h-6 bg-base-300/60 rounded w-24 mb-3 animate-pulse" />
+          <div className="h-8 bg-base-300/60 rounded w-72 mb-2 animate-pulse" />
+          <div className="h-4 bg-base-300/60 rounded w-40 mb-3 animate-pulse" />
           <StrategyAdjustmentsSkeleton />
           <StrategyTradeCyclesSkeleton />
         </div>
@@ -354,78 +462,63 @@ export default function StrategyDetailPage() {
 
   return (
     <div className="min-h-screen bg-base-200 overflow-y-auto">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="w-full px-3 py-3 sm:px-4">
         <Link
           href="/admin"
-          className="inline-flex items-center gap-1.5 text-sm text-base-content/70 hover:text-primary mb-6 transition-colors"
+          className="mb-2 inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-primary transition-colors"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft className="size-3.5" />
           Back to strategies
         </Link>
 
-        <header className="mb-8 rounded-2xl border border-base-300/70 bg-base-100/70 overflow-hidden">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 p-5 sm:p-6 border-b border-base-300/60">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="p-2.5 rounded-xl bg-primary/10 shrink-0">
-                <Layers className="size-6 text-primary" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-2xl font-semibold tracking-tight truncate">
-                    {strategy?.name}
-                  </h1>
-                  {strategy?.completed ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-xs font-medium shrink-0">
-                      <CheckCircle className="size-3.5" />
-                      Completed
-                    </span>
-                  ) : (
-                    <span className="inline-flex px-2 py-0.5 rounded-md bg-base-300/50 text-base-content/80 text-xs font-medium shrink-0">
-                      Active
-                    </span>
-                  )}
-                </div>
-                {strategy?.description && (
-                  <p className="text-base-content/70 mt-1 text-sm max-w-2xl">
-                    {strategy.description}
-                  </p>
+        <header className="mb-3 rounded-xl border border-base-300/70 bg-base-100/70">
+          <div className="flex flex-col gap-2 px-3 py-2 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h1 className="truncate text-lg font-semibold tracking-tight">
+                  {strategy?.name}
+                </h1>
+                {strategy?.completed ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle className="size-3" />
+                    Completed
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-md bg-base-300/50 px-1.5 py-0.5 text-[11px] font-medium text-base-content/80">
+                    Active
+                  </span>
                 )}
-                <div className="flex flex-wrap items-center gap-2 mt-3">
-                  <span className="inline-flex px-2 py-0.5 rounded-md bg-base-200 text-xs font-mono text-base-content/70">
-                    #{strategy?.id}
+                <span className="font-mono text-[11px] text-base-content/50">#{strategy?.id}</span>
+                {strategy?.exchange ? (
+                  <span className="text-[11px] text-base-content/55">{strategy.exchange}</span>
+                ) : null}
+                {strategy?.source ? (
+                  <span className="text-[11px] text-base-content/55">{strategy.source}</span>
+                ) : null}
+                {!!strategy?.underlying_names?.length && (
+                  <span className="text-[11px] text-base-content/55">
+                    {strategy.underlying_names.join(", ")}
                   </span>
-                  {strategy?.exchange && (
-                    <span className="inline-flex px-2 py-0.5 rounded-md bg-base-200 text-xs text-base-content/70">
-                      {strategy.exchange}
-                    </span>
-                  )}
-                  {strategy?.source && (
-                    <span className="inline-flex px-2 py-0.5 rounded-md bg-base-200 text-xs text-base-content/70">
-                      {strategy.source}
-                    </span>
-                  )}
-                  {!!strategy?.underlying_names?.length && (
-                    <span className="inline-flex px-2 py-0.5 rounded-md bg-base-200 text-xs text-base-content/70">
-                      {strategy.underlying_names.join(", ")}
-                    </span>
-                  )}
-                  <span className="text-xs text-base-content/50">
-                    Created {strategy?.created_at ? formatDateTimeMinutes(strategy.created_at) : "—"}
-                  </span>
-                  
-                  
-                </div>
+                )}
+                <span className="text-[11px] text-base-content/45">
+                  {strategy?.created_at ? formatDateTimeMinutes(strategy.created_at) : "—"}
+                </span>
               </div>
+              {strategy?.description ? (
+                <p className="mt-0.5 truncate text-xs text-base-content/55">
+                  {strategy.description}
+                </p>
+              ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 lg:justify-end">
+            <div className="flex flex-wrap items-center gap-1 shrink-0 lg:justify-end">
               <button
                 type="button"
                 onClick={() => void refreshStrategyMetrics()}
                 disabled={strategyRefreshing}
-                className={`btn btn-ghost btn-sm btn-square ${strategyRefreshing ? "animate-spin" : ""}`}
+                className={`btn btn-ghost btn-xs btn-square ${strategyRefreshing ? "animate-spin" : ""}`}
                 title="Refresh PnL, WPNL, spread, and margin for this strategy"
               >
-                <RotateCw className="size-4" />
+                <RotateCw className="size-3.5" />
               </button>
               <button
                 type="button"
@@ -436,9 +529,9 @@ export default function StrategyDetailPage() {
                     ? "Live option chain and Greeks"
                     : "No underlyings on this strategy"
                 }
-                className="btn btn-outline btn-sm gap-1.5 border-base-content/20"
+                className="btn btn-outline btn-xs gap-1 border-base-content/20"
               >
-                <Table2 className="size-4" />
+                <Table2 className="size-3.5" />
                 Option chains
               </button>
               <button
@@ -450,32 +543,32 @@ export default function StrategyDetailPage() {
                     ? "Spread charts from builder metric snapshots"
                     : "No linked builder"
                 }
-                className="btn btn-outline btn-sm gap-1.5 border-base-content/20"
+                className="btn btn-outline btn-xs gap-1 border-base-content/20"
               >
-                <LineChart className="size-4" />
+                <LineChart className="size-3.5" />
                 Spreads
               </button>
               <button
                 type="button"
                 onClick={() => setShowMetricSnapshotsModal(true)}
                 title="5-minute builder metric snapshots (ACTIVE, Precheck, or Checking)"
-                className="btn btn-outline btn-sm gap-1.5 border-base-content/20"
+                className="btn btn-outline btn-xs gap-1 border-base-content/20"
               >
-                <Activity className="size-4" />
-                Metric snapshots
+                <Activity className="size-3.5" />
+                Metrics
               </button>
               {strategy?.completed ? (
                 <button
                   type="button"
                   onClick={uncompleteStrategy}
                   disabled={uncompletingStrategy}
-                  className="btn btn-outline btn-sm gap-1.5"
+                  className="btn btn-outline btn-xs gap-1"
                   title="Clear completed flag; reopens cycles closed in that completion window"
                 >
                   {uncompletingStrategy ? (
-                    <span className="loading loading-spinner size-4" />
+                    <span className="loading loading-spinner size-3.5" />
                   ) : (
-                    <RotateCcw className="size-4" />
+                    <RotateCcw className="size-3.5" />
                   )}
                   Undo complete
                 </button>
@@ -483,13 +576,13 @@ export default function StrategyDetailPage() {
                 <button
                   onClick={completeStrategy}
                   disabled={completingStrategy}
-                  className="btn btn-primary btn-sm gap-1.5"
+                  className="btn btn-primary btn-xs gap-1"
                   title="Mark strategy as completed and close all trade cycles"
                 >
                   {completingStrategy ? (
-                    <span className="loading loading-spinner size-4" />
+                    <span className="loading loading-spinner size-3.5" />
                   ) : (
-                    <CheckCircle className="size-4" />
+                    <CheckCircle className="size-3.5" />
                   )}
                   Mark complete
                 </button>
@@ -497,131 +590,191 @@ export default function StrategyDetailPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-base-300/50">
-            <StatCell
-              label="Total PnL"
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-base-300/60 px-3 py-1.5">
+            <Metric
+              label="PnL"
               value={
                 toNum(strategy?.pnl_total) != null
                   ? formatMoneyIN(toNum(strategy!.pnl_total)!)
                   : "—"
               }
-              sub={formatSnapshotAt(strategy?.pnl_updated_at ?? null) ?? "Not updated"}
+              title={formatSnapshotAt(strategy?.pnl_updated_at ?? null) ?? "Not updated"}
               valueClassName={pnlColor(toNum(strategy?.pnl_total)) || "text-base-content"}
             />
-            <StatCell
+            <Metric
               label="WPNL"
               value={
                 toNum(strategy?.wpnl_total) != null
                   ? formatMoneyIN(toNum(strategy!.wpnl_total)!)
                   : "—"
               }
-              sub={formatSnapshotAt(strategy?.wpnl_updated_at ?? null) ?? "Not updated"}
+              title={formatSnapshotAt(strategy?.wpnl_updated_at ?? null) ?? "Not updated"}
               valueClassName={pnlColor(toNum(strategy?.wpnl_total)) || "text-base-content"}
             />
-            <StatCell
-              label="Mid PNL"
+            <Metric
+              label="Mid"
               value={
                 toNum(strategy?.mid_wpnl_total) != null
                   ? formatMoneyIN(toNum(strategy!.mid_wpnl_total)!)
                   : "—"
               }
-              sub={formatSnapshotAt(strategy?.wpnl_updated_at ?? null) ?? "Not updated"}
+              title={formatSnapshotAt(strategy?.wpnl_updated_at ?? null) ?? "Not updated"}
               valueClassName={pnlColor(toNum(strategy?.mid_wpnl_total)) || "text-base-content"}
             />
-            <StatCell
-              label="Spread (Builder/ATM/Famous/Straddle)"
-              value={
-                <span className="flex flex-col items-start gap-0.5 text-sm font-semibold">
-                  {(
-                    [
-                      [
-                        ["Builder", strategy?.atm_spread],
-                        ["ATM", strategy?.atm_strike_spread],
-                      ],
-                      [
-                        ["Famous", strategy?.famous_strike_spread],
-                        ["Straddle", strategy?.straddle_level],
-                      ],
-                    ] as const
-                  ).map((pair, i) => (
-                    <span
-                      key={i}
-                      className="inline-flex items-baseline gap-2.5 whitespace-nowrap"
-                    >
-                      {pair.map(([rowLabel, value]) => (
-                        <span
-                          key={rowLabel}
-                          className="inline-flex items-baseline gap-1"
-                        >
-                          <span className="text-[10px] font-medium uppercase tracking-wide text-base-content/45">
-                            {rowLabel}
-                          </span>
-                          <span className="tabular-nums text-base-content">
-                            {toNum(value) != null
-                              ? `${toNum(value)!.toFixed(2)}%`
-                              : "—"}
-                          </span>
-                        </span>
-                      ))}
-                    </span>
-                  ))}
-                </span>
-              }
-              sub={formatSnapshotAt(strategy?.spread_updated_at ?? null) ?? "Not updated"}
-              valueClassName="text-base-content"
-            />
-          </div>
-
-          {!!strategy?.latest_spot_snapshots?.length && (
-            <div className="px-5 py-3 border-t border-base-300/60 bg-base-200/30">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-base-content/45 mb-2">
-                Latest spot baseline
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                {strategy.latest_spot_snapshots.map((s) => (
-                  <span
-                    key={`${s.underlying}-${s.captured_at}`}
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-base-300/70 bg-base-100 text-xs"
-                    title={
-                      [
-                        formatDateTimeMinutes(s.captured_at),
-                        toNum(s.quoted_spot) != null
-                          ? `Quoted cash ${toNum(s.quoted_spot)!.toFixed(2)}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
-                    }
-                  >
-                    <span className="font-semibold text-base-content/90">{s.underlying}</span>
-                    <span className="tabular-nums font-medium">
-                      {toNum(s.spot_price) != null ? toNum(s.spot_price)!.toFixed(2) : "—"}
-                    </span>
-                    <span
-                      className="tabular-nums text-base-content/70"
-                      title={
-                        s.future_expiry
-                          ? `Near-month future (${s.future_expiry})`
-                          : "Near-month future"
-                      }
-                    >
-                      F{" "}
-                      {toNum(s.future_price) != null
-                        ? toNum(s.future_price)!.toFixed(2)
-                        : "—"}
-                    </span>
-                    <span className="text-base-content/45 tabular-nums">
-                      {formatSnapshotAt(s.captured_at)}
-                    </span>
+            <span
+              className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+              title={formatSnapshotAt(strategy?.spread_updated_at ?? null) ?? "Not updated"}
+            >
+              {(
+                [
+                  ["Builder", strategy?.atm_spread],
+                  ["ATM", strategy?.atm_strike_spread],
+                  ["Famous", strategy?.famous_strike_spread],
+                  ["Straddle", strategy?.straddle_level],
+                ] as const
+              ).map(([rowLabel, value]) => (
+                <span key={rowLabel} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-base-content/45">
+                    {rowLabel}
                   </span>
-                ))}
-              </div>
-            </div>
-          )}
+                  <span className="text-sm font-semibold tabular-nums text-base-content">
+                    {toNum(value) != null ? `${toNum(value)!.toFixed(2)}%` : "—"}
+                  </span>
+                </span>
+              ))}
+            </span>
+            {(Object.keys(liveSpots).length > 0
+              ? Object.entries(liveSpots)
+                  .filter(([sym]) => sym)
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([underlying, price]) => ({
+                    underlying,
+                    price: toNum(price),
+                    pct: dayChangePct[underlying],
+                    title: "Live underlying spot and day change vs previous close",
+                  }))
+              : (strategy?.latest_spot_snapshots ?? []).map((s) => ({
+                  underlying: s.underlying,
+                  price: toNum(s.spot_price),
+                  pct: undefined as number | undefined,
+                  title: [
+                    formatDateTimeMinutes(s.captured_at),
+                    toNum(s.quoted_spot) != null
+                      ? `Quoted cash ${toNum(s.quoted_spot)!.toFixed(2)}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                }))
+            ).map((s) => {
+              const pctLabel = formatDayChangePct(s.pct);
+              const pctNum = Number(s.pct);
+              return (
+                <span
+                  key={s.underlying}
+                  className="inline-flex items-baseline gap-1.5 whitespace-nowrap text-xs"
+                  title={s.title}
+                >
+                  <span className="font-semibold text-base-content/80">{s.underlying}</span>
+                  <span className="tabular-nums font-medium">
+                    {s.price != null ? s.price.toFixed(2) : "—"}
+                  </span>
+                  {pctLabel ? (
+                    <span
+                      className={`tabular-nums font-medium ${
+                        pctNum > 0
+                          ? "text-success"
+                          : pctNum < 0
+                            ? "text-error"
+                            : "text-base-content/55"
+                      }`}
+                    >
+                      {pctLabel}
+                    </span>
+                  ) : null}
+                </span>
+              );
+            })}
+          </div>
         </header>
 
-        <hr className="border-base-300/60 mb-6" />
+        <div
+          role="tablist"
+          aria-label="Strategy sections"
+          className="mb-3 flex gap-0 overflow-x-auto border-b border-base-300 bg-base-100"
+        >
+          {STRATEGY_TABS.map(({ id, label, icon: Icon }) => {
+            const selected = activeTab === id;
+            const count = tabCount(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`relative shrink-0 cursor-pointer px-3 py-2 text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  selected ? "text-base-content" : "text-base-content/50 hover:text-base-content/85"
+                }`}
+                onClick={() => setActiveTab(id)}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon className={`size-[18px] ${selected ? "text-primary" : ""}`} />
+                  {label}
+                  {count != null ? (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
+                        selected ? "bg-primary/12 text-primary" : "bg-base-200 text-base-content/55"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  className={`absolute inset-x-3 bottom-0 h-0.5 rounded-full ${
+                    selected ? "bg-primary" : "bg-transparent"
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
 
+        {tradeCyclesLoading && cycleSection ? (
+          <div className="mb-6">
+            <TradeCycleDetailsModalSkeleton
+              showTabs={false}
+              showPnl={activeTab === "stored"}
+            />
+          </div>
+        ) : masterCycle ? (
+          <div
+            className={
+              cycleSection
+                ? "mb-3 rounded-xl border border-base-300/70 bg-base-100/70 p-3"
+                : "hidden"
+            }
+            aria-hidden={!cycleSection}
+          >
+            <TradeCycleDetailsModal
+              tradeCycleId={masterCycle.id}
+              tradeCycle={{
+                id: masterCycle.id,
+                profile_id: masterCycle.profile?.id,
+              }}
+              onClose={() => {}}
+              embedded={true}
+              section={cycleSection ?? "positions"}
+              onLiveCounts={setBookCounts}
+            />
+          </div>
+        ) : cycleSection ? (
+          <div className="mb-6 rounded-xl border border-dashed border-base-300/70 p-8 text-center text-sm text-base-content/60">
+            No master trade cycle is assigned to this strategy yet. Set a master in the Trade cycles tab to view live positions, orders, and all positions.
+          </div>
+        ) : null}
+
+        {activeTab === "adjustments" ? (
         <div className="mb-6">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 mb-2">
             <h2 className="text-lg font-semibold min-w-0 shrink sm:pr-2">
@@ -657,64 +810,52 @@ export default function StrategyDetailPage() {
             onDuplicate={(adj) => setManualAdjustmentInitial(mapAdjustmentToInitial(adj))}
           />
         </div>
+        ) : null}
 
-        {!!strategy?.recent_spot_snapshots?.length && (
-          <>
-            <hr className="border-base-300/60 mb-6" />
-            <div className="mb-6">
-              <h2 className="text-lg font-semibold mb-2">Spot snapshot history</h2>
-              <div className="rounded-lg border border-base-300/70 bg-base-100/70 overflow-x-auto">
-                <table className="table table-sm">
-                  <thead>
-                    <tr>
-                      <th>Captured At</th>
-                      <th>Underlying</th>
-                      <th className="text-right">Spot Price</th>
-                      <th className="text-right" title="Raw cash/index LTP from the broker">
-                        Quoted Spot
-                      </th>
-                      <th className="text-right" title="Near-month futures LTP">
-                        Future Price
-                      </th>
-                      <th title="Near-month futures expiry">Future Expiry</th>
+        {activeTab === "snapshots" ? (
+          strategy?.recent_spot_snapshots?.length ? (
+            <div className="rounded-lg border border-base-300/70 bg-base-100/70 overflow-x-auto">
+              <table className="table table-sm">
+                <thead>
+                  <tr>
+                    <th>Captured At</th>
+                    <th>Underlying</th>
+                    <th className="text-right">Spot Price</th>
+                    <th className="text-right" title="Raw cash/index LTP from the broker">
+                      Quoted Spot
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {strategy.recent_spot_snapshots.map((row, idx) => (
+                    <tr key={`${row.underlying}-${row.captured_at}-${idx}`}>
+                      <td className="text-xs text-base-content/70">
+                        {formatDateTimeMinutes(row.captured_at)}
+                      </td>
+                      <td className="font-medium">{row.underlying}</td>
+                      <td className="text-right tabular-nums">
+                        {toNum(row.spot_price) != null
+                          ? toNum(row.spot_price)!.toFixed(2)
+                          : "—"}
+                      </td>
+                      <td className="text-right tabular-nums">
+                        {toNum(row.quoted_spot) != null
+                          ? toNum(row.quoted_spot)!.toFixed(2)
+                          : "—"}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {strategy.recent_spot_snapshots.map((row, idx) => (
-                      <tr key={`${row.underlying}-${row.captured_at}-${idx}`}>
-                        <td className="text-xs text-base-content/70">
-                          {formatDateTimeMinutes(row.captured_at)}
-                        </td>
-                        <td className="font-medium">{row.underlying}</td>
-                        <td className="text-right tabular-nums">
-                          {toNum(row.spot_price) != null
-                            ? toNum(row.spot_price)!.toFixed(2)
-                            : "—"}
-                        </td>
-                        <td className="text-right tabular-nums">
-                          {toNum(row.quoted_spot) != null
-                            ? toNum(row.quoted_spot)!.toFixed(2)
-                            : "—"}
-                        </td>
-                        <td className="text-right tabular-nums">
-                          {toNum(row.future_price) != null
-                            ? toNum(row.future_price)!.toFixed(2)
-                            : "—"}
-                        </td>
-                        <td className="text-xs text-base-content/70 tabular-nums">
-                          {row.future_expiry || "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </>
-        )}
+          ) : (
+            <div className="rounded-xl border border-dashed border-base-300/70 p-8 text-center text-sm text-base-content/60">
+              No spot snapshots recorded for this strategy yet.
+            </div>
+          )
+        ) : null}
 
-        <hr className="border-base-300/60 mb-6" />
-
+        {activeTab === "cycles" ? (
         <div>
           {tradeCyclesLoading ? (
             <StrategyTradeCyclesSkeleton />
@@ -728,6 +869,7 @@ export default function StrategyDetailPage() {
             />
           )}
         </div>
+        ) : null}
 
         {manualAdjustmentInitial !== null && (
           <ManualAdjustmentModal

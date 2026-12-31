@@ -42,7 +42,7 @@ type TradeCycleClient = {
   username: string;
 };
 
-type TradeCycle = {
+export type TradeCycle = {
   id: number;
   client: TradeCycleClient;
   profile: TradeCycleProfile;
