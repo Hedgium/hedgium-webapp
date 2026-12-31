@@ -10,7 +10,6 @@ import {
   ExternalLink,
   Eye,
   FileText,
-  IndianRupee,
   Loader2,
   Mail,
   MessageCircle,
@@ -174,7 +173,6 @@ export default function AdminBillingPage() {
   const [editNotes, setEditNotes] = useState("");
   const [editIsFinal, setEditIsFinal] = useState(false);
   const [viewTab, setViewTab] = useState<BillingTab>("invoices");
-  const activeTabMeta = BILLING_TABS.find((t) => t.id === viewTab)!;
   const [clients, setClients] = useState<BillingClient[]>([]);
   const [clientsLoading, setClientsLoading] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
@@ -493,21 +491,7 @@ export default function AdminBillingPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto lg:px-8">
-      <header className="mb-6">
-        <div className="flex items-start gap-3">
-          <div className="shrink-0 rounded-xl bg-primary/10 p-2.5">
-            <IndianRupee className="size-6 text-primary" aria-hidden />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-base-content">
-              Client billing
-            </h1>
-            <p className="mt-1 text-sm text-base-content/55">
-              {activeTabMeta.description}
-            </p>
-          </div>
-        </div>
-      </header>
+      <h1 className="sr-only">Client billing</h1>
 
       <div
         className="mb-5 inline-flex w-full flex-col gap-1 rounded-xl border border-base-300/80 bg-base-200/40 p-1 sm:w-auto sm:flex-row"
