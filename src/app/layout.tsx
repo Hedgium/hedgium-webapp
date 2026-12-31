@@ -14,11 +14,11 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://hedgium.ai';
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Hedgium | Quant-Based Investment Platform',
+    default: 'Hedgium | Quantitative Statistical Arbitrage',
     template: '%s | Hedgium',
   },
   description:
-    'Hedgium offers a quant-based dual-engine investing framework for superior risk-adjusted returns. Build model portfolios and deploy statistical arbitrage strategies.',
+    'Hedgium offers a dual-engine investing framework for superior risk-adjusted returns. Build model portfolios and deploy statistical arbitrage strategies.',
   keywords: [
     'Hedgium',
     'quant investing',
@@ -34,13 +34,13 @@ export const metadata: Metadata = {
     locale: 'en_IN',
     url: SITE_URL,
     siteName: 'Hedgium',
-    title: 'Hedgium | Quant-Based Investment Platform',
+    title: 'Hedgium | Quantitative Statistical Arbitrage',
     description:
       'Hedgium offers a quant-based dual-engine investing framework for superior risk-adjusted returns.',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Hedgium | Quant-Based Investment Platform',
+    title: 'Hedgium | Quantitative Statistical Arbitrage',
     description:
       'Hedgium offers a quant-based dual-engine investing framework for superior risk-adjusted returns.',
   },

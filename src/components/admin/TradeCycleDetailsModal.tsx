@@ -14,6 +14,7 @@ import {
     ClipboardList,
     Database,
     BarChart3,
+    History,
 } from "lucide-react";
 import useAlert from "@/hooks/useAlert";
 import PositionsTable, { Position } from "../positions/PositionsTable";
@@ -32,6 +33,10 @@ import type { LivePosition } from "@/types/positions";
 const MarketDepthModal = dynamic(() => import("@/components/market/MarketDepthModal"), {
     ssr: false,
 });
+const OrderHistoryModal = dynamic(
+    () => import("@/components/admin/profiles/OrderHistoryModal"),
+    { ssr: false }
+);
 
 type CycleDetailsTab = "positions" | "orders" | "stored";
 
@@ -354,6 +359,8 @@ export default function TradeCycleDetailsModal({
     const [showDepthModal, setShowDepthModal] = useState(false);
     const [depthSymbol, setDepthSymbol] = useState("");
     const [depthExchange, setDepthExchange] = useState("");
+    const [showOrderHistoryModal, setShowOrderHistoryModal] = useState(false);
+    const [historyOrder, setHistoryOrder] = useState<LiveOrder | null>(null);
 
     const alert = useAlert();
 
@@ -715,6 +722,16 @@ export default function TradeCycleDetailsModal({
         setShowDepthModal(true);
     }
 
+    function openOrderHistory(order: LiveOrder) {
+        setHistoryOrder(order);
+        setShowOrderHistoryModal(true);
+    }
+
+    function closeOrderHistory() {
+        setShowOrderHistoryModal(false);
+        setHistoryOrder(null);
+    }
+
     function openModifyForm(order: LiveOrder) {
         setSelectedLiveOrder(order);
         setModifyForm({
@@ -825,7 +842,9 @@ export default function TradeCycleDetailsModal({
     useEffect(() => {
         function onKeyDown(e: KeyboardEvent) {
             if (e.key !== "Escape") return;
-            if (showModifyOrderForm) {
+            if (showOrderHistoryModal) {
+                closeOrderHistory();
+            } else if (showModifyOrderForm) {
                 closeModifyForm();
             } else if (exitPosition) {
                 closeExitForm();
@@ -837,7 +856,7 @@ export default function TradeCycleDetailsModal({
         }
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [exitPosition, tradesPanel, showModifyOrderForm, onClose]);
+    }, [exitPosition, tradesPanel, showModifyOrderForm, showOrderHistoryModal, onClose]);
 
     const tradesTotalPages = Math.max(1, Math.ceil(tradesCount / tradesPageSize));
     const underlyings = data?.underlyings ?? [];
@@ -1161,50 +1180,60 @@ export default function TradeCycleDetailsModal({
                                                                     </span>
                                                                 </td>
                                                                 <td>
-                                                                    {open ? (
-                                                                        <div className="flex gap-1">
-                                                                            <button
-                                                                                type="button"
-                                                                                className="btn btn-ghost btn-xs"
-                                                                                title="See depth"
-                                                                                aria-label={`See depth for ${order.tradingsymbol}`}
-                                                                                onClick={() =>
-                                                                                    openDepth(
-                                                                                        order.tradingsymbol,
-                                                                                        order.exchange
-                                                                                    )
-                                                                                }
-                                                                            >
-                                                                                <BarChart3 size={14} />
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                className="btn btn-ghost btn-xs"
-                                                                                title="Modify order"
-                                                                                onClick={() =>
-                                                                                    openModifyForm(order)
-                                                                                }
-                                                                            >
-                                                                                <Edit2 size={14} />
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                className="btn btn-ghost btn-xs text-red-500"
-                                                                                title="Cancel order"
-                                                                                onClick={() =>
-                                                                                    void handleCancelOrder(
-                                                                                        order.order_id
-                                                                                    )
-                                                                                }
-                                                                            >
-                                                                                <X size={14} />
-                                                                            </button>
-                                                                        </div>
-                                                                    ) : (
-                                                                        <span className="text-xs text-base-content/40">
-                                                                            —
-                                                                        </span>
-                                                                    )}
+                                                                    <div className="flex gap-1">
+                                                                        <button
+                                                                            type="button"
+                                                                            className="btn btn-ghost btn-xs"
+                                                                            title="Order history"
+                                                                            aria-label={`Order history for ${order.order_id}`}
+                                                                            disabled={!profileId}
+                                                                            onClick={() =>
+                                                                                openOrderHistory(order)
+                                                                            }
+                                                                        >
+                                                                            <History size={14} />
+                                                                        </button>
+                                                                        {open ? (
+                                                                            <>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="btn btn-ghost btn-xs"
+                                                                                    title="See depth"
+                                                                                    aria-label={`See depth for ${order.tradingsymbol}`}
+                                                                                    onClick={() =>
+                                                                                        openDepth(
+                                                                                            order.tradingsymbol,
+                                                                                            order.exchange
+                                                                                        )
+                                                                                    }
+                                                                                >
+                                                                                    <BarChart3 size={14} />
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="btn btn-ghost btn-xs"
+                                                                                    title="Modify order"
+                                                                                    onClick={() =>
+                                                                                        openModifyForm(order)
+                                                                                    }
+                                                                                >
+                                                                                    <Edit2 size={14} />
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="btn btn-ghost btn-xs text-red-500"
+                                                                                    title="Cancel order"
+                                                                                    onClick={() =>
+                                                                                        void handleCancelOrder(
+                                                                                            order.order_id
+                                                                                        )
+                                                                                    }
+                                                                                >
+                                                                                    <X size={14} />
+                                                                                </button>
+                                                                            </>
+                                                                        ) : null}
+                                                                    </div>
                                                                 </td>
                                                             </tr>
                                                         );
@@ -1381,6 +1410,16 @@ export default function TradeCycleDetailsModal({
                     initialExchange={depthExchange}
                 />
             )}
+
+            {showOrderHistoryModal && historyOrder && profileId ? (
+                <OrderHistoryModal
+                    profileId={String(profileId)}
+                    orderId={historyOrder.order_id}
+                    tradingsymbol={historyOrder.tradingsymbol}
+                    open={showOrderHistoryModal}
+                    onClose={closeOrderHistory}
+                />
+            ) : null}
 
             {showModifyOrderForm && selectedLiveOrder && (
                 <div
